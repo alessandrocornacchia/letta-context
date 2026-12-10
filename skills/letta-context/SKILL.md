@@ -46,7 +46,16 @@ Don't consult for routine steps, for things you can check, or every message.
 ## How to talk to Letta
 
 Write naturally: say who you are, what you're doing, what you need, what you already
-know. Short is fine. Some shapes that work:
+know. Short is fine. Always include the **repository folder and git branch**: Letta uses
+them to relate your task to a matter it tracks (a request the user asked it to follow).
+
+Letta looks in its memory first and uses its own tools when the answer lives elsewhere:
+the email thread behind a request, Slack, PRs, earlier sessions. So you can ask for the
+business context of your task, not just facts it remembers. Some shapes that work:
+
+> I'm a coding agent in {repo folder} on branch {branch}, working on {task}. What is the
+> request behind this: who asked, what do they need, what's been agreed? Check the
+> sources if you need to.
 
 > I'm a coding agent working on {task} in {cwd}. Who is {name} and how do they relate to
 > this project? Say how you know, and if you're unsure, say so.
@@ -60,7 +69,9 @@ know. Short is fine. Some shapes that work:
 > about.
 
 Follow up when an answer is vague or matters to what you'll do ("does that still hold
-after the migration?"). Stop when you have enough or Letta doesn't know.
+after the migration?"). If the hook's brief or an answer names a matter, ask Letta for
+the details you need: it can read the sources. Stop when you have enough or Letta
+doesn't know.
 
 **Thread.** Keep one Letta conversation per task, so Letta sees the whole exchange:
 - If the hook's block has `conversation="conv-..."`, continue it: pass
@@ -68,8 +79,8 @@ after the migration?"). Stop when you have enough or Letta doesn't know.
 - Otherwise pass `agent_id`, then reuse the returned `conversation_id`.
 - On "Conversation not found", start a new one with a one-line recap.
 
-Use `wait: true`, `timeout_seconds: 90`, and a fresh `client_message_id`
-(`lc-<short-random>`).
+Use `wait: true`, `timeout_seconds: 110` (Letta may be reading email or Slack), and a
+fresh `client_message_id` (`lc-<short-random>`).
 
 ## Which agent
 

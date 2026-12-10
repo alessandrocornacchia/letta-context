@@ -91,6 +91,26 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue(calls[1][0].endswith("/v1/conversations/conv-123/messages"))
         self.assertEqual(calls[1][1]["streaming"], False)
 
+    def test_brief_sends_branch_and_allows_tools(self):
+        import subprocess
+        repo = os.path.join(self.tmp, "repo")
+        os.makedirs(repo)
+        subprocess.run(["git", "init", "-q", "-b", "feat/static-dataset", repo], check=True)
+        calls = []
+        with mock.patch("urllib.request.urlopen", side_effect=fake_letta("SKIP", calls)):
+            client.brief(Config.load(), "export the dataset for Huawei", repo)
+        sent = [c[1]["input"] for c in calls if "/messages" in c[0]][0]
+        self.assertIn("Git branch: feat/static-dataset", sent)
+        self.assertIn(f"Working directory: {repo}", sent)
+        self.assertIn("use your tools to get it", sent)
+        self.assertNotIn("don't run tools", sent)
+        self.assertEqual(client.git_branch(self.tmp), "")  # not a repo
+        self.assertEqual(Config.load().timeout, 2.0)  # env override in setUp still wins
+
+    def test_default_timeout_allows_lookups(self):
+        with mock.patch.dict(os.environ, {"LETTA_TIMEOUT": ""}):
+            self.assertEqual(Config.load().timeout, 60.0)
+
     def test_route_by_cwd(self):
         calls = []
         with mock.patch("urllib.request.urlopen", side_effect=fake_letta("PREFERENCES: y", calls)):

@@ -14,10 +14,14 @@ Otherwise reply with only what helps, as a few short bullets (at most {max_words
 for example relevant prior decisions, the people or projects involved, where artifacts
 live or should go, the user's preferences and style for this kind of work, known
 pitfalls, and questions the agent should ask the user instead of guessing.
-Answer from memory; don't run tools. Don't restate the request or give generic advice.
+Look in your memory first. If the request relates to something you track (a matter,
+a project) and what the agent needs is in its sources (an email thread, Slack, PRs,
+earlier sessions), use your tools to get it, and say what has to be done and why.
+Don't restate the request or give generic advice.
 
 Request: {task}
 Working directory: {cwd}
+Git branch: {branch}
 """
 
 
@@ -32,8 +36,9 @@ You are the user's main assistant. A coding agent working for the user just fini
 session. Below is a digest of it, extracted automatically (not written by the user).
 Update your memory with what matters for the future: decisions made, preferences the
 user expressed, state left behind (branches, uncommitted work, open problems). Ignore
-routine detail and anything you already know. Do not run tools other than your memory
-tools. Reply with one or two lines saying what you stored.
+routine detail and anything you already know. Use your memory first; use other tools
+only if you need them to file this correctly (e.g. to find the matter it belongs to).
+Reply with one or two lines saying what you stored.
 
 Working directory: {cwd}
 

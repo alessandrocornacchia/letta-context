@@ -34,6 +34,10 @@ scope. Letta helps it ask you better questions; it doesn't decide for you.
 
 The hooks run without the model, so they call Letta's REST API with your API key; the
 model uses Letta's MCP server. Both use the same conversation when the hook opened one.
+Letta answers from memory first and uses its own tools when the context lives elsewhere,
+for example the email thread behind a matter it tracks. The brief carries the repository
+folder and git branch so Letta can relate the task to a matter; the hook allows up to
+60 s for this (irrelevant requests come back fast with `SKIP`).
 The start-of-task brief is capped at 2500 characters because nobody asked for it;
 the model's own questions aren't capped.
 

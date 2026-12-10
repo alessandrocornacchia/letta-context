@@ -8,6 +8,7 @@ out of the user's main chat thread. Never raises.
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -195,11 +196,23 @@ def _call(cfg: Config, cwd: str, text: str, description: str, timeout: float,
     return Result(True, text=_assistant_text(reply), agent_id=agent, conversation_id=conv_id)
 
 
+def git_branch(cwd: str) -> str:
+    """Current branch of the repository at cwd, or "" (not a repo, detached, git missing)."""
+    if not cwd:
+        return ""
+    try:
+        out = subprocess.run(["git", "-C", cwd, "symbolic-ref", "--quiet", "--short", "HEAD"],
+                             capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
 def brief(cfg: Config, task: str, cwd: str = "") -> Result:
     """Offer the request to Letta; it replies SKIP or a short brief. Opens the task's thread."""
     msg = prompts.BRIEF_TEMPLATE.format(
         harness=cfg.harness, max_words=cfg.max_words, skip=prompts.SKIP,
-        task=task.strip()[:4000], cwd=cwd or "(unknown)",
+        task=task.strip()[:4000], cwd=cwd or "(unknown)", branch=git_branch(cwd) or "(none)",
     )
     res = _call(cfg, cwd, msg, f"letta-context task ({cfg.harness})", cfg.timeout)
     if res.ok:

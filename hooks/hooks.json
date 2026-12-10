@@ -18,7 +18,7 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/letta-bridge\" hook --format claude",
-            "timeout": 40
+            "timeout": 75
           }
         ]
       }
