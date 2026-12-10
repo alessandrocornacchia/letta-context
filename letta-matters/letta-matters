@@ -97,16 +97,6 @@ lgit() {
       "$@"
 }
 
-# git in a --memory-dir checkout: its own config and credentials (set up by Letta Code);
-# only supply a commit identity if the checkout and the user have none.
-dgit() {
-  if git -C "$MEMORY_DIR" config user.email >/dev/null 2>&1; then
-    git "$@"
-  else
-    git -c user.name=letta-matters -c user.email=letta-matters@localhost "$@"
-  fi
-}
-
 WORK=""
 cleanup() { if [ -n "$WORK" ]; then rm -rf "$WORK"; fi; }
 trap cleanup EXIT
@@ -129,27 +119,16 @@ open_memory() {
 clone_memory() {
   export LETTA_MATTERS_TOKEN; LETTA_MATTERS_TOKEN="$(api_key)"
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/letta-matters.XXXXXX")"
-  # One attempt, latest version only. git's HTTP trace (auth redacted by git, file deleted
-  # with $WORK) is kept so that a rate limit can be reported with the server's retry time.
-  # Retrying on a 429 doesn't help: Letta's limit lasts hours and retries count against it.
-  local trace="$WORK/http-trace"
-  if GIT_TRACE_CURL="$trace" GIT_TRACE_CURL_NO_DATA=1 \
-     lgit clone --quiet --depth 1 "$BASE_URL/v1/git/$AGENT/state.git" "$WORK/memory" 2>"$WORK/clone-err"; then
-    return
-  fi
-  if grep -q 'Recv header: HTTP/[0-9.]* 429' "$trace" 2>/dev/null; then
-    local secs when
-    secs="$(grep -io 'Recv header: retry-after: *[0-9]*' "$trace" | tail -1 | grep -o '[0-9]*$' || true)"
-    if [ -n "$secs" ]; then
-      when="$(date -r $(( $(date +%s) + secs )) '+%H:%M' 2>/dev/null || date -d "@$(( $(date +%s) + secs ))" '+%H:%M' 2>/dev/null || true)"
-      die "Letta is rate-limiting memory downloads for $AGENT (HTTP 429): retry in about $((secs / 3600))h $((secs % 3600 / 60))m${when:+ (after $when)}.
-  Or run this on a machine whose Letta Code keeps this agent's memory in sync, with
-  --memory-dir ~/.letta/agents/$AGENT/memory (no download needed)."
+  # Latest version only: the memory history can be long, and Letta rate-limits big fetches.
+  local attempt
+  for attempt in 1 2 3; do
+    if lgit clone --quiet --depth 1 "$BASE_URL/v1/git/$AGENT/state.git" "$WORK/memory"; then
+      return
     fi
-    die "Letta is rate-limiting memory downloads for $AGENT (HTTP 429); retry later, or use --memory-dir."
-  fi
-  sed 's/^/    /' "$WORK/clone-err" >&2
-  die "could not clone the agent's memory (network, server, or the API key can't access $AGENT)"
+    rm -rf "$WORK/memory"
+    [ "$attempt" -lt 3 ] && { say "memory: clone failed, retrying in $((attempt * 10))s"; sleep $((attempt * 10)); }
+  done
+  die "could not clone the agent's memory (rate limit, network, or the API key can't access $AGENT)"
 }
 
 # Commit staged changes (if any) and push, or show them in dry-run mode.
@@ -165,17 +144,13 @@ commit_push() {  # $1 = message, rest = paths to commit (only those)
     git -C "$MEM" reset --quiet -- "$@"  # leave a --memory-dir checkout as we found it
     return
   fi
-  if [ -z "$MEMORY_DIR" ]; then
-    lgit -C "$MEM" commit --quiet -m "$msg" -- "$@"
-  else
-    dgit -C "$MEM" commit --quiet -m "$msg" -- "$@"
-  fi
+  lgit -C "$MEM" commit --quiet -m "$msg" -- "$@"
   if git -C "$MEM" remote get-url origin >/dev/null 2>&1; then
     if [ -z "$MEMORY_DIR" ]; then
       lgit -C "$MEM" push --quiet origin HEAD || die "push to the agent's memory failed"
-    elif ! git -C "$MEM" push --quiet origin HEAD; then
-      say "memory: committed locally; push to origin failed (Letta Code may sync it itself; check with status)"
-      return
+    else
+      LETTA_MATTERS_TOKEN="$(api_key 2>/dev/null || true)" lgit -C "$MEM" push --quiet origin HEAD \
+        || say "memory: committed locally; push to origin failed (Letta may sync it itself; check with status)"
     fi
     say "memory: committed and pushed \"$msg\""
   else
