@@ -39,11 +39,14 @@ chmod +x "$T/bin/letta"; export PATH="$T/bin:$PATH"
 crons() { python3 -c 'import json,os,sys; p=os.environ["T"]+"/crons.json"; t=json.load(open(p)) if os.path.exists(p) else []; print(" ".join(sorted(x["name"] for x in t)))'; }
 
 # Fake memory: an existing note, and an unrelated uncommitted edit that must stay untouched.
+git init -q --bare "$T/origin.git"
 git -C "$T/mem" init -q -b main
+git -C "$T/mem" config user.name "Memory Owner"; git -C "$T/mem" config user.email owner@example.org
+git -C "$T/mem" remote add origin "$T/origin.git"
 mkdir -p "$T/mem/tasks" "$T/mem/reference" "$T/mem/system"
 echo "x" > "$T/mem/tasks/old.md"; echo "other" > "$T/mem/reference/other.md"
 echo "me" > "$T/mem/system/human.md"
-g add -A; g commit -qm init
+git -C "$T/mem" add -A; git -C "$T/mem" commit -qm init; git -C "$T/mem" push -q origin main
 echo "unrelated edit" >> "$T/mem/tasks/old.md"
 A=(--agent agent-test --memory-dir "$T/mem")
 
@@ -60,6 +63,8 @@ check "system pointer installed and committed" 'g ls-files --error-unmatch syste
 check "pointer links the rulebook" 'grep -q "\[\[reference/matters.md\]\]" "$T/mem/system/matters.md"'
 check "pointer has no paseo host (only the rulebook does)" '! grep -q "mac.local" "$T/mem/system/matters.md"'
 check "one commit for both files" '[ "$(g log --format=%s -1)" = "matters: install rulebook and system pointer (letta-matters)" ]'
+check "--memory-dir: pushed with the folder's own git setup" '[ "$(git -C "$T/origin.git" log --format=%s -1 main)" = "matters: install rulebook and system pointer (letta-matters)" ]'
+check "--memory-dir: committed as the folder's own identity" '[ "$(git -C "$T/origin.git" log --format=%ae -1 main)" = "owner@example.org" ]'
 check "unrelated edit left uncommitted" 'g status --short | grep -q "M tasks/old.md"'
 check "schedule created" '[ "$(crons)" = "matters-review" ]'
 check "schedule runs on the chosen computer" 'python3 -c "import json,os; t=json.load(open(os.environ[\"T\"]+\"/crons.json\")); assert t[0][\"computer\"] == \"letta-vm\""'
@@ -73,6 +78,30 @@ check "idempotent: no new commit" '[ "$(g rev-list --count HEAD)" = "$before" ]'
 "$LM" --help >"$T/help.out" 2>&1 || true
 check "help shows the whole header" 'grep -q "allow-local-schedule" "$T/help.out"'
 check "idempotent: still one schedule" '[ "$(crons)" = "matters-review" ]'
+
+echo "== rate limit (HTTP 429) on the memory download"
+REAL_GIT="$(command -v git)"
+mkdir -p "$T/fakegit"
+cat > "$T/fakegit/git" <<FAKEGIT
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [ "\$a" = clone ]; then
+    echo x >> "$T/clones"
+    printf '%s\n' '10:00:00.0 http.c:872 <= Recv header: HTTP/2 429' '10:00:00.0 http.c:872 <= Recv header: retry-after: 19035' >> "\$GIT_TRACE_CURL"
+    echo "error: RPC failed; HTTP 429" >&2; exit 128
+  fi
+done
+exec "$REAL_GIT" "\$@"
+FAKEGIT
+chmod +x "$T/fakegit/git"
+before_crons="$(crons)"; start=$(date +%s)
+if PATH="$T/fakegit:$PATH" LETTA_API_KEY=dummy "$LM" install --agent agent-test 2>"$T/429.err"; then rc=0; else rc=$?; fi
+check "install stops on 429" '[ "$rc" != 0 ]'
+check "only one download attempt" '[ "$(wc -l < "$T/clones" | tr -d " ")" = 1 ]'
+check "no waiting between attempts" '[ $(( $(date +%s) - start )) -lt 5 ]'
+check "reports the server's retry time" 'grep -q "retry in about 5h 17m" "$T/429.err"'
+check "suggests --memory-dir" 'grep -q -- "--memory-dir" "$T/429.err"'
+check "no schedule created" '[ "$(crons)" = "$before_crons" ]'
 
 echo "== local-only schedule is refused"
 if FAKE_LOCAL=1 "$LM" run-once "${A[@]}" 2>"$T/local.err"; then rc=0; else rc=$?; fi
