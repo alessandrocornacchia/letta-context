@@ -23,8 +23,13 @@ if a[:2] == ["cron", "list"]:
     print(json.dumps(tasks))
 elif a[:2] == ["cron", "add"]:
     tasks.append({"name": opt("--name"), "agent": opt("--agent"), "every": opt("--every"),
-                  "at": opt("--at"), "prompt": opt("--prompt")})
-    json.dump(tasks, open(db, "w")); print("{}")
+                  "at": opt("--at"), "computer": opt("--computer"), "prompt": opt("--prompt")})
+    json.dump(tasks, open(db, "w"))
+    # Mimic Letta Code: cloud schedules return a "schedule" object; local ones a "cron" field.
+    if os.environ.get("FAKE_LOCAL") == "1":
+        print(json.dumps({"id": "t1", "cron": "0 0 * * *", "warning": "local"}))
+    else:
+        print(json.dumps({"id": "sch-1", "schedule": {"type": "recurring"}}))
 elif a[:2] == ["cron", "delete"]:
     json.dump([t for t in tasks if t["name"] != a[2]], open(db, "w")); print("{}")
 elif a[:2] == ["cron", "get"]:
@@ -49,7 +54,7 @@ check "dry run writes no rulebook" '[ ! -e "$T/mem/reference/matters.md" ]'
 check "dry run writes no pointer" '[ ! -e "$T/mem/system/matters.md" ]'
 
 echo "== install"
-"$LM" install "${A[@]}" --paseo-host mac.local:6767
+"$LM" install "${A[@]}" --paseo-host mac.local:6767 --computer letta-vm
 check "rulebook installed and committed" 'g ls-files --error-unmatch reference/matters.md >/dev/null 2>&1'
 check "system pointer installed and committed" 'g ls-files --error-unmatch system/matters.md >/dev/null 2>&1'
 check "pointer links the rulebook" 'grep -q "\[\[reference/matters.md\]\]" "$T/mem/system/matters.md"'
@@ -57,6 +62,7 @@ check "pointer has no paseo host (only the rulebook does)" '! grep -q "mac.local
 check "one commit for both files" '[ "$(g log --format=%s -1)" = "matters: install rulebook and system pointer (letta-matters)" ]'
 check "unrelated edit left uncommitted" 'g status --short | grep -q "M tasks/old.md"'
 check "schedule created" '[ "$(crons)" = "matters-review" ]'
+check "schedule runs on the chosen computer" 'python3 -c "import json,os; t=json.load(open(os.environ[\"T\"]+\"/crons.json\")); assert t[0][\"computer\"] == \"letta-vm\""'
 check "prompt points paseo at the host" 'python3 -c "import json,os; t=json.load(open(os.environ[\"T\"]+\"/crons.json\")); assert \"paseo --host mac.local:6767 ls -a -g --json\" in t[0][\"prompt\"]"'
 check "rulebook tells Letta where Paseo runs" 'grep -q "paseo --host mac.local:6767 ls" "$T/mem/reference/matters.md"'
 
@@ -64,7 +70,18 @@ echo "== install again"
 before=$(g rev-list --count HEAD)
 "$LM" install "${A[@]}" --paseo-host mac.local:6767
 check "idempotent: no new commit" '[ "$(g rev-list --count HEAD)" = "$before" ]'
+"$LM" --help >"$T/help.out" 2>&1 || true
+check "help shows the whole header" 'grep -q "allow-local-schedule" "$T/help.out"'
 check "idempotent: still one schedule" '[ "$(crons)" = "matters-review" ]'
+
+echo "== local-only schedule is refused"
+if FAKE_LOCAL=1 "$LM" run-once "${A[@]}" 2>"$T/local.err"; then rc=0; else rc=$?; fi
+check "run-once fails when letta makes a local schedule" '[ "$rc" != 0 ]'
+check "the local schedule is removed again" '[ "$(crons)" = "matters-review" ]'
+check "error explains --computer" 'grep -q -- "--computer" "$T/local.err"'
+FAKE_LOCAL=1 "$LM" run-once "${A[@]}" --allow-local-schedule
+check "--allow-local-schedule keeps it" '[ "$(crons)" = "matters-review matters-review-once" ]'
+"$LM" uninstall "${A[@]}" >/dev/null; "$LM" install "${A[@]}" --paseo-host mac.local:6767 >/dev/null
 
 echo "== status"
 "$LM" status "${A[@]}" --paseo-host mac.local:6767 | tee "$T/status.out"

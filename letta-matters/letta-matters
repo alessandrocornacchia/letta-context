@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # letta-matters: install / uninstall the matters registry into a Letta agent.
 #
-#   letta-matters install    --agent ID [--paseo-host HOST] [--every 1d] [--memory-dir DIR] [--dry-run]
+#   letta-matters install    --agent ID [--computer NAME] [--paseo-host HOST] [--every 1d] [--memory-dir DIR] [--dry-run]
 #   letta-matters uninstall  --agent ID [--memory-dir DIR] [--purge-data] [--yes] [--dry-run]
 #   letta-matters status     --agent ID [--paseo-host HOST] [--memory-dir DIR]
-#   letta-matters run-once   --agent ID [--paseo-host HOST]   # one supervised review in ~1 minute
+#   letta-matters run-once   --agent ID [--computer NAME] [--paseo-host HOST]   # one supervised review in ~1 minute
 #
-# Run it where the Letta agent's scheduler runs (e.g. the Letta VM), with the `letta` CLI.
+# Run it from any machine where the `letta` CLI is logged in to your Letta (Letta Cloud by
+# default). Schedules are stored in your Letta account and run on a computer you registered
+# with `letta server` (e.g. a VM): pick it with --computer NAME (`letta computers list`);
+# it must be able to run `paseo`. A local-only schedule is refused unless
+# --allow-local-schedule.
 #
 # What install does (all steps idempotent):
 #   1. Adds reference/matters.md (rulebook, read on demand) and system/matters.md (short
@@ -15,7 +19,8 @@
 #          fresh temporary clone, commit, push (default); or
 #        - with --memory-dir DIR: directly in that memory git checkout, commit, and push
 #          if it has a remote (use this when the server doesn't serve memory over git).
-#   2. (Re)creates the Letta schedule "matters-review" from schedule/matters-review.prompt.md.
+#   2. (Re)creates the Letta schedule "matters-review" from schedule/matters-review.prompt.md,
+#      stored in your Letta account (not a local-only schedule).
 #      --paseo-host HOST makes the review call `paseo --host HOST …` (Paseo on another machine).
 # Uninstall removes both. Matter files (matters/) are kept unless --purge-data.
 #
@@ -41,6 +46,8 @@ AGENT="${LETTA_MATTERS_AGENT:-}"
 BASE_URL="${LETTA_BASE_URL:-https://api.letta.com}"
 MEMORY_DIR=""
 PASEO_HOST=""
+COMPUTER=""
+ALLOW_LOCAL=0
 EVERY="1d"
 DRY_RUN=0
 PURGE=0
@@ -49,15 +56,18 @@ YES=0
 die() { echo "letta-matters: $*" >&2; exit 1; }
 say() { echo "• $*"; }
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit "${1:-0}"; }
 
 cmd="${1:-}"; [ -n "$cmd" ] || usage 1; shift
+case "$cmd" in -h|--help|help) usage 0 ;; esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --agent) AGENT="$2"; shift 2 ;;
     --every) EVERY="$2"; shift 2 ;;
     --memory-dir) MEMORY_DIR="$2"; shift 2 ;;
     --paseo-host) PASEO_HOST="$2"; shift 2 ;;
+    --computer) COMPUTER="$2"; shift 2 ;;
+    --allow-local-schedule) ALLOW_LOCAL=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --purge-data) PURGE=1; shift ;;
     --yes) YES=1; shift ;;
@@ -194,10 +204,27 @@ render_prompt() {  # the prompt, with `paseo` pointed at --paseo-host when given
 
 cron_add() {  # $1 = name, rest = timing args
   local name="$1"; shift
-  if [ "$DRY_RUN" = 1 ]; then say "schedule: would create \"$name\" ($*) for $AGENT"; return; fi
-  letta cron add --name "$name" --description "$CRON_DESC" --prompt "$(render_prompt)" \
-    --agent "$AGENT" "$@" >/dev/null
-  say "schedule: created \"$name\" ($*)"
+  local where=()
+  if [ -n "$COMPUTER" ]; then where=(--computer "$COMPUTER"); fi
+  if [ "$DRY_RUN" = 1 ]; then
+    say "schedule: would create \"$name\" ($*) for $AGENT${COMPUTER:+, running on computer \"$COMPUTER\"}"
+    return
+  fi
+  local out
+  out="$(letta cron add --name "$name" --description "$CRON_DESC" --prompt "$(render_prompt)" \
+    --agent "$AGENT" "${where[@]+"${where[@]}"}" "$@")" || die "letta cron add failed (see the error above)"
+  # Letta Cloud schedules come back with a "schedule" object; local ones (stored in this
+  # machine's ~/.letta/crons.json, firing only while a Letta session runs here) don't.
+  if printf '%s' "$out" | python3 -c 'import json,sys; sys.exit(0 if "schedule" in json.load(sys.stdin) else 1)' 2>/dev/null; then
+    say "schedule: created \"$name\" ($*) on the Letta server${COMPUTER:+, running on computer \"$COMPUTER\"}"
+  elif [ "$ALLOW_LOCAL" = 1 ]; then
+    say "schedule: created \"$name\" ($*) as a LOCAL schedule: it fires only while a Letta session runs on this machine"
+  else
+    letta cron delete "$name" >/dev/null 2>&1 || true
+    die "letta created a local schedule (only fires while a Letta session runs on this machine), so it was removed.
+  For a schedule stored in your Letta account, run from a computer registered with \`letta server\`
+  and/or pass --computer <name> (see \`letta computers list\`). To accept a local schedule: --allow-local-schedule"
+  fi
 }
 
 case "$cmd" in

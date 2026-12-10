@@ -22,32 +22,47 @@ Three pieces, installed and removed with one script:
 | `memory/reference/matters.md` | agent memory: `reference/matters.md` | The rulebook: what a matter is, who creates and closes them (you or an external input), file layout, matching sessions (branch + repo folder, archived sessions included), following up via Paseo. |
 | `schedule/matters-review.prompt.md` | Letta schedule `matters-review` | Daily review: Paseo sessions since the last run (incl. archived) → attach attempts to existing matters; log one line in `matters/_reviews.md`. No email, no new matters, no status changes. |
 
-## Install (on the machine running the Letta agent, e.g. the VM)
+## Install
 
-Needs: the `letta` CLI (Letta Code) logged in to that server, `git`, `python3`, and
-`paseo` able to reach your Paseo daemon.
+Where things end up (Letta Cloud, the default):
+
+| What | Where it lives | Runs on |
+|---|---|---|
+| `reference/matters.md`, `system/matters.md` | the agent's memory, in your Letta account | (read by the agent in every environment) |
+| schedule `matters-review` | your Letta account (Letta's schedules) | the computer you pick with `--computer` |
+| your matters (`matters/`) | the agent's memory, in your Letta account | |
+
+**Where to run the installer:** any machine where the `letta` CLI (Letta Code) is logged
+in to your Letta account, with `git` and `python3`. Nothing is installed on that machine.
+
+**Where the review runs:** a computer registered with `letta server` (for example your
+VM), chosen with `--computer` (`letta computers list` shows the names). It must be able
+to run `paseo`: add `--paseo-host <host>:<port>` if the Paseo daemon is on another
+machine (e.g. your Mac). If that computer is offline when the schedule fires, that day's
+review is skipped and the next one catches up.
 
 ```sh
 git clone https://github.com/alessandrocornacchia/letta-context
 cd letta-context/letta-matters
+export LETTA_API_KEY=...        # on macOS the Keychain item LETTA_API_KEY also works
 
-export LETTA_BASE_URL=https://<your-letta-server>   # default: https://api.letta.com
-export LETTA_API_KEY=...                            # on macOS the Keychain item LETTA_API_KEY also works
-
-./letta-matters install --agent agent-<id> --paseo-host <mac-host>:<port> --dry-run   # preview
-./letta-matters install --agent agent-<id> --paseo-host <mac-host>:<port>
-./letta-matters run-once --agent agent-<id> --paseo-host <mac-host>:<port>             # supervised first run
-./letta-matters status  --agent agent-<id>
+./letta-matters install  --agent agent-<id> --computer <vm> --paseo-host <mac>:<port> --dry-run   # preview
+./letta-matters install  --agent agent-<id> --computer <vm> --paseo-host <mac>:<port>
+./letta-matters run-once --agent agent-<id> --computer <vm> --paseo-host <mac>:<port>             # supervised first run
+./letta-matters status   --agent agent-<id> --paseo-host <mac>:<port>
 ```
 
-- `--paseo-host` makes the review call `paseo --host <host> …`. Omit it if Paseo runs on
-  the same machine as the agent.
-- `--every 1d` sets the cadence (e.g. `12h`).
+- `--every 1d` sets the cadence (e.g. `12h`). Letta evaluates schedules in UTC.
+- The schedule is always created in your Letta account. If the CLI would create a
+  local-only schedule instead (stored on this machine, firing only while a Letta session
+  runs here), the installer removes it and stops; pass `--allow-local-schedule` only if
+  that's really what you want (e.g. a local-backend agent).
 - Memory is updated through the server's memory git repo
-  (`$LETTA_BASE_URL/v1/git/<agent>/state.git`), using a fresh temporary clone. If your
-  server doesn't serve memory over git, point at the agent's memory checkout instead:
-  `--memory-dir ~/.letta/agents/<id>/memory`. Only `reference/matters.md` is committed;
-  anything else in that folder is left as it is.
+  (`$LETTA_BASE_URL/v1/git/<agent>/state.git`) with a fresh temporary clone, so no
+  local memory folder is touched. For an agent on a local backend, point at its memory
+  checkout instead: `--memory-dir ~/.letta/agents/<id>/memory`. Only this package's
+  files are committed.
+- Self-hosted Letta server: `export LETTA_BASE_URL=https://<your-server>`.
 
 ## Uninstall
 
@@ -73,8 +88,10 @@ repo and a fake `letta`. Nothing real is touched.
 
 ## To verify on the first real run
 
-- The server serves memory over git, or use `--memory-dir`. Letta Cloud does, but
-  refused the download with HTTP 429 while the account was out of credits.
-- `letta cron` on the VM accepts these options (written against Letta Code 0.34.98).
-- From the VM, `paseo --host … ls -a -g --json` includes archived sessions with their
-  branch and folder.
+- The memory git download works (Letta Cloud answered HTTP 429 while the account was out
+  of credits).
+- The schedule shows up in your Letta account (web app) and fires on `--computer`
+  (written against Letta Code 0.34.98, whose `letta cron add` stores schedules in Letta
+  Cloud when run from a computer registered with `letta server` or given `--computer`).
+- On that computer, `paseo --host … ls -a -g --json` includes archived sessions with
+  their branch and folder.
