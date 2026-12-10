@@ -59,13 +59,9 @@ export LETTA_API_KEY=...        # on macOS the Keychain item LETTA_API_KEY also 
   that's really what you want (e.g. a local-backend agent).
 - Memory is updated through the server's memory git repo
   (`$LETTA_BASE_URL/v1/git/<agent>/state.git`) with a fresh temporary clone, so no
-  local memory folder is touched. Letta Cloud rate-limits these downloads per agent; on
-  HTTP 429 the installer stops after one attempt and prints when to retry (the limit
-  can last hours; retrying sooner doesn't help).
-- `--memory-dir ~/.letta/agents/<id>/memory` uses a memory checkout that Letta Code
-  keeps in sync on that machine (e.g. the VM) instead: no download, and commits and
-  pushes use that checkout's own git identity and credentials. Only this package's
-  files are committed. Also the way to go for an agent on a local backend.
+  local memory folder is touched. For an agent on a local backend, point at its memory
+  checkout instead: `--memory-dir ~/.letta/agents/<id>/memory`. Only this package's
+  files are committed.
 - Self-hosted Letta server: `export LETTA_BASE_URL=https://<your-server>`.
 
 ## Uninstall
@@ -92,8 +88,8 @@ repo and a fake `letta`. Nothing real is touched.
 
 ## To verify on the first real run
 
-- The memory git download works (Letta Cloud answered HTTP 429, retry after ~5 h, during
-  testing), or `--memory-dir` on the VM.
+- The memory git download works (Letta Cloud answered HTTP 429 while the account was out
+  of credits).
 - The schedule shows up in your Letta account (web app) and fires on `--computer`
   (written against Letta Code 0.34.98, whose `letta cron add` stores schedules in Letta
   Cloud when run from a computer registered with `letta server` or given `--computer`).
