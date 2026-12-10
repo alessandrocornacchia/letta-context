@@ -109,7 +109,7 @@ class BridgeTest(unittest.TestCase):
 
     def test_default_timeout_allows_lookups(self):
         with mock.patch.dict(os.environ, {"LETTA_TIMEOUT": ""}):
-            self.assertEqual(Config.load().timeout, 60.0)
+            self.assertEqual(Config.load().timeout, 120.0)
 
     def test_route_by_cwd(self):
         calls = []

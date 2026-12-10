@@ -50,7 +50,7 @@ class Config:
     harness: str = "unknown"
     auto_brief: bool = True
     report: bool = True  # send an end-of-session digest to Letta
-    timeout: float = 60.0  # seconds, whole consult; Letta may use tools (email, Slack) to answer
+    timeout: float = 120.0  # seconds, whole consult; Letta may use tools (email, Slack) to answer
     max_chars: int = 2500  # hard cap on injected text
     max_words: int = 250  # length requested from the agent
     min_prompt_chars: int = 25  # shorter prompts never trigger a brief
@@ -102,7 +102,7 @@ class Config:
             harness=get("LETTA_HARNESS", "claude-code" if in_plugin else "unknown"),
             report=get("LETTA_REPORT", "true", option="REPORT").lower() not in {"0", "false", "no", "off"},
             auto_brief=get("LETTA_AUTO_BRIEF", "true", option="AUTO_BRIEF").lower() not in {"0", "false", "no", "off"},
-            timeout=float(get("LETTA_TIMEOUT", "60")),
+            timeout=float(get("LETTA_TIMEOUT", "120")),
             max_chars=int(get("LETTA_MAX_CHARS", "2500")),
             max_words=int(get("LETTA_MAX_WORDS", "250")),
             min_prompt_chars=int(get("LETTA_MIN_PROMPT_CHARS", "25")),

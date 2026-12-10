@@ -79,8 +79,10 @@ doesn't know.
 - Otherwise pass `agent_id`, then reuse the returned `conversation_id`.
 - On "Conversation not found", start a new one with a one-line recap.
 
-Use `wait: true`, `timeout_seconds: 110` (Letta may be reading email or Slack), and a
-fresh `client_message_id` (`lc-<short-random>`).
+Use `wait: true`, `timeout_seconds: 110`, and a fresh `client_message_id`
+(`lc-<short-random>`). Letta may take a few minutes when it reads email or Slack: if the
+call returns before the reply, don't resend; wait for the same reply with `get_reply`
+(`conversation_id`, `client_message_id`, `wait: true`), up to two more times.
 
 ## Which agent
 
