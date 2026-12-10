@@ -20,7 +20,7 @@ earlier sessions), use your tools to get it, and say what has to be done and why
 Don't restate the request or give generic advice.
 
 Request: {task}
-Working directory: {cwd}
+Repository: {repo}
 Git branch: {branch}
 """
 
@@ -40,7 +40,8 @@ routine detail and anything you already know. Use your memory first; use other t
 only if you need them to file this correctly (e.g. to find the matter it belongs to).
 Reply with one or two lines saying what you stored.
 
-Working directory: {cwd}
+Repository: {repo}
+Git branch: {branch}
 
 {digest}
 """
