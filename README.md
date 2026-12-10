@@ -26,13 +26,13 @@ security add-generic-password -a "$USER" -s LETTA_API_KEY -w   # prompts for the
 ### Claude Code (skill + hooks)
 
 ```
-/plugin install letta-context --marketplace <owner>/letta-context
+/plugin install letta-context --marketplace alessandrocornacchia/letta-context
 ```
 
 or, on older versions:
 
 ```
-/plugin marketplace add <owner>/letta-context
+/plugin marketplace add alessandrocornacchia/letta-context
 /plugin install letta-context@letta-context
 ```
 
@@ -51,7 +51,7 @@ Change them later from `/plugin`. Not sure which agents your key can see? Run
 ### Codex (skill)
 
 ```sh
-codex plugin marketplace add <owner>/letta-context
+codex plugin marketplace add alessandrocornacchia/letta-context
 codex plugin add letta-context@letta-context
 ```
 
@@ -65,7 +65,7 @@ Optional automatic brief: add a `UserPromptSubmit` hook running
 ### Any other agent (skill)
 
 ```sh
-npx skills add <owner>/letta-context
+npx skills add alessandrocornacchia/letta-context
 ```
 
 Installs the skill into the agents `skills` supports (Cursor, Gemini CLI, …).
