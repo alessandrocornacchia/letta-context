@@ -36,7 +36,8 @@ The hooks run without the model, so they call Letta's REST API with your API key
 model uses Letta's MCP server. Both use the same conversation when the hook opened one.
 Letta answers from memory first and uses its own tools when the context lives elsewhere,
 for example the email thread behind a matter it tracks. The brief carries the repository
-folder and git branch so Letta can relate the task to a matter; the hook allows up to
+(by its remote, e.g. `github.com/owner/repo`, never a local path) and git branch so
+Letta can relate the task to a matter; the hook allows up to
 2 minutes for this (irrelevant requests come back fast with `SKIP`).
 The start-of-task brief is capped at 2500 characters because nobody asked for it;
 the model's own questions aren't capped.
@@ -190,8 +191,10 @@ see: `letta-bridge setup --list` shows what the key sees.
   agent's memory but stays out of your main chat thread.
 - Replies are capped at 2500 characters and fenced in `<letta-context>` as background
   that may be stale; your instructions and the code win.
-- The hooks send Letta your first prompt and cwd (first prompt) and, at session end, your
-  requests, changed file paths, git commands and the agent's last message (session end).
+- The hooks send Letta your first prompt plus the repository (its remote) and branch
+  (first prompt) and, at session end, your
+  requests, changed files (relative to the repository), git commands and the agent's last
+  message (session end). Local paths are never sent: they differ between machines.
   Turn either off in the plugin settings. Report outcomes are logged to
   `~/.cache/letta-bridge/reports.log`.
 - `LETTA_BRIDGE_DEBUG=1` prints skip reasons to stderr; `letta-bridge status --ping`

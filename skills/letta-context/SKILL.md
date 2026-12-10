@@ -46,18 +46,21 @@ Don't consult for routine steps, for things you can check, or every message.
 ## How to talk to Letta
 
 Write naturally: say who you are, what you're doing, what you need, what you already
-know. Short is fine. Always include the **repository folder and git branch**: Letta uses
-them to relate your task to a matter it tracks (a request the user asked it to follow).
+know. Short is fine. Name the **repository and git branch**: the repository by its
+remote (`github.com/owner/repo`, from `git remote get-url origin`), never by a local path,
+since paths differ between the user's machines. Letta uses them to relate your task to a
+matter it tracks (a request the user asked it to follow). Outside a repository, just say
+what the task is.
 
 Letta looks in its memory first and uses its own tools when the answer lives elsewhere:
 the email thread behind a request, Slack, PRs, earlier sessions. So you can ask for the
 business context of your task, not just facts it remembers. Some shapes that work:
 
-> I'm a coding agent in {repo folder} on branch {branch}, working on {task}. What is the
+> I'm a coding agent in {github.com/owner/repo} on branch {branch}, working on {task}. What is the
 > request behind this: who asked, what do they need, what's been agreed? Check the
 > sources if you need to.
 
-> I'm a coding agent working on {task} in {cwd}. Who is {name} and how do they relate to
+> I'm a coding agent working on {task} in {github.com/owner/repo}. Who is {name} and how do they relate to
 > this project? Say how you know, and if you're unsure, say so.
 
 > I'm about to prepare slides on {topic} for {occasion}. I have no skill for this. How

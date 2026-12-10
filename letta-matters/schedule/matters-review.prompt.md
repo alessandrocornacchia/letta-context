@@ -7,7 +7,7 @@ This review is glue only: it never creates matters, never changes a matter's sta
 
 2. Run `paseo ls -a -g --json` (all sessions, **including archived ones**) and `paseo workspace ls --json` (extra detail on active workspaces only; it does not list archived ones).
    - Work is often finished and archived between two reviews, so start from the sessions list: include sessions created, changed or archived since the last review, whether or not their workspace is still active. Being archived is itself a change to record.
-   - For each, find the existing matter it clearly belongs to (join on branch + repository folder; also the matter's sources, such as PR links) and add or update the attempt, marked "observed". For an archived session, take branch and folder from the session's own record (or `paseo inspect <agent>`): its worktree may be gone.
+   - For each, find the existing matter it clearly belongs to (join on repository + branch, identifying the repository by its remote or, if Paseo only shows a path, by its name, never by the full path, which differs between machines; also the matter's sources, such as PR links) and add or update the attempt, marked "observed". For an archived session, take branch and folder from the session's own record (or `paseo inspect <agent>`): its worktree may be gone.
    - Ignore sessions that match no matter. Don't read session histories.
    - If the paseo command fails, note it in the review line and stop.
 

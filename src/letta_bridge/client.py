@@ -8,6 +8,7 @@ out of the user's main chat thread. Never raises.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 import urllib.error
@@ -196,23 +197,58 @@ def _call(cfg: Config, cwd: str, text: str, description: str, timeout: float,
     return Result(True, text=_assistant_text(reply), agent_id=agent, conversation_id=conv_id)
 
 
+def _git(cwd: str, *args: str) -> str:
+    try:
+        out = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def normalize_remote(url: str) -> str:
+    """git@github.com:o/r.git, https://user:tok@github.com/o/r.git -> github.com/o/r"""
+    u = url.strip()
+    if not u:
+        return ""
+    if "://" in u:
+        u = u.split("://", 1)[1]
+        u = u.split("@", 1)[1] if "@" in u.split("/", 1)[0] else u  # drop credentials
+    elif "@" in u and ":" in u:  # scp-like: git@host:owner/repo
+        host, path = u.split("@", 1)[1].split(":", 1)
+        u = f"{host}/{path}"
+    u = u.rstrip("/")
+    return u[:-4] if u.endswith(".git") else u
+
+
+def repo_identity(cwd: str) -> tuple[str, str]:
+    """(path-independent repository id, local repo root) for cwd.
+
+    The id is what Letta sees: the origin remote (github.com/owner/repo), or the
+    repository's name when it has no remote. Local paths differ between machines
+    (the user's Mac, a VM), so they are never sent. ("", "") outside a repository.
+    """
+    if not cwd:
+        return "", ""
+    root = _git(cwd, "rev-parse", "--show-toplevel")
+    if not root:
+        return "", ""
+    remote = normalize_remote(_git(cwd, "remote", "get-url", "origin"))
+    return (remote or f"{os.path.basename(root)} (local repository, no remote)"), root
+
+
 def git_branch(cwd: str) -> str:
     """Current branch of the repository at cwd, or "" (not a repo, detached, git missing)."""
     if not cwd:
         return ""
-    try:
-        out = subprocess.run(["git", "-C", cwd, "symbolic-ref", "--quiet", "--short", "HEAD"],
-                             capture_output=True, text=True, timeout=2)
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-    return out.stdout.strip() if out.returncode == 0 else ""
+    return _git(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
 
 
 def brief(cfg: Config, task: str, cwd: str = "") -> Result:
     """Offer the request to Letta; it replies SKIP or a short brief. Opens the task's thread."""
     msg = prompts.BRIEF_TEMPLATE.format(
         harness=cfg.harness, max_words=cfg.max_words, skip=prompts.SKIP,
-        task=task.strip()[:4000], cwd=cwd or "(unknown)", branch=git_branch(cwd) or "(none)",
+        task=task.strip()[:4000], repo=repo_identity(cwd)[0] or "(not in a git repository)",
+        branch=git_branch(cwd) or "(none)",
     )
     res = _call(cfg, cwd, msg, f"letta-context task ({cfg.harness})", cfg.timeout)
     if res.ok:
@@ -221,12 +257,14 @@ def brief(cfg: Config, task: str, cwd: str = "") -> Result:
     return res
 
 
-def report(cfg: Config, digest: str, cwd: str = "", conv_id: str = "", agent_id: str = "") -> Result:
+def report(cfg: Config, digest: str, cwd: str = "", conv_id: str = "", agent_id: str = "",
+           repo: str = "", branch: str = "") -> Result:
     """Send an end-of-session digest so the main assistant stays in the loop.
 
     Goes into the task's conversation when known, else a new one. Not latency-sensitive:
     it runs in a detached process after the session ends.
     """
-    msg = prompts.REPORT_TEMPLATE.format(harness=cfg.harness, cwd=cwd or "(unknown)", digest=digest)
+    msg = prompts.REPORT_TEMPLATE.format(harness=cfg.harness, repo=repo or "(not in a git repository)",
+                                         branch=branch or "(none)", digest=digest)
     return _call(cfg, cwd, msg, f"letta-context report ({cfg.harness})", max(cfg.timeout, 90),
                  conv_id=conv_id, agent_id=agent_id)

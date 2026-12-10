@@ -46,7 +46,7 @@ Project: <link to projects/… if any>
 <What is wanted and why, current direction, a few lines.>
 
 ## Attempts
-- <YYYY-MM-DD> <environment, e.g. paseo> · repo <folder> · branch <branch>
+- <YYYY-MM-DD> <environment, e.g. paseo> · repo <github.com/owner/repo> · branch <branch>
   · workspace <paseo workspace id> · session <paseo agent id> · <active|ended|archived>
   · <observed by review | reported by session> on <date>
   · PR <link, if any>
@@ -72,10 +72,17 @@ Project: <link to projects/… if any>
 
 Coding sessions are attempts at a matter. Today they come from Paseo (seen in my review);
 coding agents may also report to me directly (letta-context reports). Coding agents don't
-know they run in Paseo: they report the **branch** and **repository folder**.
+know they run in Paseo: they report the **repository** (by its remote, e.g.
+`github.com/owner/repo`) and the **branch**.
 
-- **Join key: branch + repository folder.** A Paseo workspace and a coding-agent report
-  with the same branch in the same repository are the same attempt.
+- **Join key: repository + branch.** A Paseo workspace and a coding-agent report with
+  the same branch in the same repository are the same attempt.
+- **Identify a repository by its remote, never by a local path.** Alessandro works on
+  several machines (his Mac, the VM, test machines) and the same repository lives at a
+  different path on each (`~/Projects/nika` here, `~/projects/nika` there). If a record
+  only gives a path (e.g. a Paseo session's folder), use the repository's name (the last
+  folder of the path) or look up its remote on the machine where that path exists. Don't
+  store local paths as a matter's identity; at most note them as where a session ran.
 - Attach an attempt only to an **existing** matter, and only when it **clearly** belongs to
   it: the branch or PR is mentioned in the matter's sources, the session's title or first
   request is about it, or the report says so. If unsure, leave it out.
@@ -98,7 +105,7 @@ Coding agents in other environments (a Claude or Codex session, often run from P
 consult me through the Letta MCP server or the letta-context hooks. They usually know the
 code but not the business context: who asked, why, what "done" means.
 
-1. **Relate the task to an existing matter**: by branch and repository folder if given,
+1. **Relate the task to an existing matter**: by repository and branch if given,
    by the matter's sources (a PR or issue they mention), or by topic.
 2. **If a matter fits, gather the evidence the agent needs.** Read the relevant sources:
    the email thread, Slack messages, linked PRs, earlier attempts and their decisions.
@@ -109,7 +116,7 @@ code but not the business context: who asked, why, what "done" means.
    Alessandro's decision. If the task looks like it belongs to a request he hasn't
    registered, I can say so in my answer.
 4. **Record it.** If the consultation clearly belongs to a matter, add or update the
-   attempt, marked "reported" (branch and folder if the agent gave them). The
+   attempt, marked "reported" (repository and branch if the agent gave them). The
    consultation's conversation is the agent's thread with me; keep answering there.
 
 ## Status and closing

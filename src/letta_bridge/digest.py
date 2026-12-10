@@ -8,6 +8,7 @@ git actions, and the agent's last message. Letta does the summarizing.
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -86,17 +87,28 @@ def _clip(text: str, n: int) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
-def render(s: Session, max_chars: int = 6000) -> str:
+def _display_path(path: str, repo_root: str) -> str:
+    """Repository-relative path; outside the repository, just the file name (local paths
+    differ between machines, so absolute paths are never sent)."""
+    if repo_root:
+        try:
+            rel = os.path.relpath(path, repo_root)
+            if not rel.startswith(".."):
+                return rel
+        except ValueError:
+            pass
+    return os.path.basename(path) + " (outside the repository)"
+
+
+def render(s: Session, max_chars: int = 6000, repo_root: str = "") -> str:
     out = []
-    if s.branch:
-        out.append(f"Git branch: {s.branch}")
     out.append("User requests:")
     out += [f"- {_clip(p, 400)}" for p in s.prompts[:15]]
     if len(s.prompts) > 15:
         out.append(f"- (+{len(s.prompts) - 15} more)")
     if s.files:
         out.append("Files changed:")
-        out += [f"- {f}" for f in s.files[:40]]
+        out += [f"- {_display_path(f, repo_root)}" for f in s.files[:40]]
         if len(s.files) > 40:
             out.append(f"- (+{len(s.files) - 40} more)")
     if s.git:

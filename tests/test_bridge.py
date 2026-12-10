@@ -101,11 +101,32 @@ class BridgeTest(unittest.TestCase):
             client.brief(Config.load(), "export the dataset for Huawei", repo)
         sent = [c[1]["input"] for c in calls if "/messages" in c[0]][0]
         self.assertIn("Git branch: feat/static-dataset", sent)
-        self.assertIn(f"Working directory: {repo}", sent)
+        self.assertIn("Repository: repo (local repository, no remote)", sent)
+        self.assertNotIn(self.tmp, sent)  # no local paths are sent
         self.assertIn("use your tools to get it", sent)
         self.assertNotIn("don't run tools", sent)
         self.assertEqual(client.git_branch(self.tmp), "")  # not a repo
         self.assertEqual(Config.load().timeout, 2.0)  # env override in setUp still wins
+
+    def test_repository_id_is_path_independent(self):
+        import subprocess
+        repo = os.path.join(self.tmp, "nika")
+        subprocess.run(["git", "init", "-q", "-b", "dev", repo], check=True)
+        subprocess.run(["git", "-C", repo, "remote", "add", "origin",
+                        "https://someone:ghp_secret@github.com/acme/nika.git"], check=True)
+        calls = []
+        with mock.patch("urllib.request.urlopen", side_effect=fake_letta("SKIP", calls)):
+            client.brief(Config.load(), "export the dataset for Huawei", os.path.join(repo))
+        sent = [c[1]["input"] for c in calls if "/messages" in c[0]][0]
+        self.assertIn("Repository: github.com/acme/nika", sent)
+        self.assertNotIn("ghp_secret", sent)
+        self.assertNotIn(self.tmp, sent)
+        self.assertEqual(client.repo_identity(self.tmp), ("", ""))
+        for url, want in [("git@github.com:acme/nika.git", "github.com/acme/nika"),
+                          ("https://github.com/acme/nika", "github.com/acme/nika"),
+                          ("ssh://git@gitlab.com/g/sub/repo.git", "gitlab.com/g/sub/repo"),
+                          ("https://tok@github.com/acme/nika.git/", "github.com/acme/nika")]:
+            self.assertEqual(client.normalize_remote(url), want, url)
 
     def test_default_timeout_allows_lookups(self):
         with mock.patch.dict(os.environ, {"LETTA_TIMEOUT": ""}):
@@ -238,8 +259,10 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(s.git, ["git commit -m 'add incident'"])
         self.assertEqual((s.branch, s.last_text, s.reported), ("feat/incident", "Done: incident added and committed.", False))
         self.assertTrue(digest.worth_reporting(s, 25))
-        text = digest.render(s)
-        self.assertIn("Files changed:\n- /r/gen.py", text)
+        text = digest.render(s, repo_root="/r")
+        self.assertIn("Files changed:\n- gen.py\n", text)  # repository-relative
+        self.assertNotIn("/r/", text)
+        self.assertIn("- gen.py (outside the repository)", digest.render(s))
         self.assertNotIn("ls -la", text)
 
     def test_digest_skips_trivial_and_already_reported(self):
@@ -260,6 +283,8 @@ class BridgeTest(unittest.TestCase):
             json.dump({"agent": "agent-default", "conversation": "conv-task"}, fh)
         payload = {"session_id": "s10", "transcript_path": path, "cwd": "/r", "reason": "exit"}
         with mock.patch("sys.stdin", io.StringIO(json.dumps(payload))), \
+             mock.patch.object(client, "repo_identity", return_value=("github.com/acme/nika", "/r")), \
+             mock.patch.object(client, "git_branch", return_value="feat/incident"), \
              mock.patch("subprocess.Popen") as popen:
             self.assertEqual(hook.session_end(), 0)
         args, kwargs = popen.call_args
@@ -270,7 +295,9 @@ class BridgeTest(unittest.TestCase):
         with open(queued[0]) as fh:
             job = json.load(fh)
         self.assertEqual((job["conversation"], job["agent"]), ("conv-task", "agent-default"))
-        self.assertIn("/r/gen.py", job["digest"])
+        self.assertEqual((job["repo"], job["branch"]), ("github.com/acme/nika", "feat/incident"))
+        self.assertIn("- gen.py", job["digest"])
+        self.assertNotIn("/r/", job["digest"])
         # Reporting off -> nothing spawned.
         with mock.patch.dict(os.environ, {"LETTA_REPORT": "false"}), \
              mock.patch("sys.stdin", io.StringIO(json.dumps(payload))), mock.patch("subprocess.Popen") as popen:
@@ -286,6 +313,8 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertTrue(calls[0][0].endswith("/v1/conversations/conv-task/messages"))
         self.assertIn("[worker report", calls[0][1]["input"])
+        self.assertIn("Repository: (not in a git repository)", calls[0][1]["input"])
+        self.assertNotIn("/r", calls[0][1]["input"].split("Git branch")[0].split("Repository")[1])
 
         calls.clear()
         inner = fake_letta("stored", calls)

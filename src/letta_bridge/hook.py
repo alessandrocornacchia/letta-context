@@ -160,9 +160,13 @@ def session_end() -> int:
                 thread = json.loads(m.read_text() or "{}")
             except ValueError:
                 thread = {}
+        cwd = _first(payload, "cwd") or os.getcwd()
+        repo, root = client.repo_identity(cwd)
         job = {
-            "digest": digest.render(sess),
-            "cwd": _first(payload, "cwd") or os.getcwd(),
+            "digest": digest.render(sess, repo_root=root),
+            "cwd": cwd,  # local only: used to pick the agent, never sent to Letta
+            "repo": repo,
+            "branch": client.git_branch(cwd) or sess.branch,
             "conversation": sess.letta_conversation or thread.get("conversation", ""),
             "agent": thread.get("agent", ""),
         }
@@ -228,7 +232,8 @@ def send_reports() -> int:
                 path.unlink(missing_ok=True)
                 continue
             res = client.report(cfg, job.get("digest", ""), job.get("cwd", ""),
-                                job.get("conversation", ""), job.get("agent", ""))
+                                job.get("conversation", ""), job.get("agent", ""),
+                                repo=job.get("repo", ""), branch=job.get("branch", ""))
             line = {"t": int(time.time()), "job": path.name, "ok": res.ok, "agent": res.agent_id,
                     "conversation": res.conversation_id, "reason": res.reason, "reply": res.text[:300]}
             try:
