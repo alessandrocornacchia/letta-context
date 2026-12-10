@@ -2,6 +2,7 @@
 
   hook           UserPromptSubmit hook: brief on the first substantive prompt
   session-start  SessionStart hook: tell the model which agent is configured
+  session-end    SessionEnd hook: send a digest of the session to Letta (detached)
   setup          list agents your key can see; write config.env for non-plugin harnesses
   brief          print a brief for a task (wrappers / harnesses without hooks)
   status         show the effective config; --ping runs one real brief
@@ -26,6 +27,8 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--event", default=None, help="override hookEventName in the output")
 
     sub.add_parser("session-start", help="SessionStart hook: announce the configured agent")
+    sub.add_parser("session-end", help="SessionEnd hook: report a session digest to Letta (detached)")
+    sub.add_parser("send-reports", help="send queued end-of-session reports now")
 
     st = sub.add_parser("setup", help="list agents; write ~/.config/letta-bridge/config.env")
     st.add_argument("--agent", help="default agent: name or id (omit for interactive)")
@@ -50,6 +53,14 @@ def main(argv: list[str] | None = None) -> int:
         from .hook import session_start
 
         return session_start()
+    if args.cmd == "session-end":
+        from .hook import session_end
+
+        return session_end()
+    if args.cmd == "send-reports":
+        from .hook import send_reports
+
+        return send_reports()
     if args.cmd == "setup":
         from .setup import run
 
@@ -62,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"agent      : {cfg.agent_id or '(not set)'}")
         for needle, agent in cfg.routes:
             print(f"route      : cwd contains '{needle}' -> {agent}")
-        print(f"auto_brief : {cfg.auto_brief}   harness: {cfg.harness}   timeout: {cfg.timeout}s")
+        print(f"auto_brief : {cfg.auto_brief}   report: {cfg.report}   harness: {cfg.harness}   timeout: {cfg.timeout}s")
         if not args.ping:
             return 0
         res = client.brief(cfg, "Health check from letta-bridge status; nothing to do.", os.getcwd())

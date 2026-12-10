@@ -1,98 +1,98 @@
 ---
 name: letta-context
-description: Consult the user's Letta memory agent for context that is not in the repo or conversation. Use at the start of a task when no <letta-context kind="task-brief"> block is present, when the user switches task, and mid-task on unfamiliar territory (a person, project, convention, branch or config you don't recognise). Also use to record a durable decision or preference the user states. Not for every message.
+description: Use the user's Letta agent (their main assistant and long-term memory) for context continuity. Consult it when you're missing context the repo and conversation can't give you — people, projects, where artifacts live or should go, conventions, and how the user likes this kind of work done (style, format, communication) — especially before a kind of task you have no skill for (slides, documents, emails). Optionally ask it to review a user-facing deliverable. Keep it informed of notable outcomes. Not for design or implementation decisions (ask the user) and not for every message.
 ---
 
 # Letta context
 
-The user's long-term memory lives in Letta agents, reached through the **Letta MCP
-server** (`letta`). The tool used here is `send_agent_message` (in Claude Code:
-`mcp__letta__send_agent_message`; other harnesses prefix it differently).
+Letta is the user's **main assistant**. It remembers their projects, people, places,
+conventions and preferences across sessions and tools. You are a worker on one task.
+Use Letta for **context continuity**: the things the user would otherwise have to
+re-explain. Reach it through the **Letta MCP server** (`letta`), tool
+`send_agent_message` (Claude Code: `mcp__letta__send_agent_message`).
 
-## Which agent
+## Who answers what
 
-The user chooses the agent at install time. Find it in this order:
+| Question is about… | Ask |
+|---|---|
+| The code, the repo, the docs, the current state | **Check yourself** |
+| People, projects, past decisions, where artifacts live or should go, conventions | **Letta** |
+| How the user wants this done: style, format, tone, audience, tools, destinations | **Letta** |
+| Choices that are the user's to make: design, trade-offs, scope, priorities, anything irreversible | **The user** |
+| Implementation choices with a sensible default | **Decide**, and mention it |
 
-1. A `<letta-context agent="...">` block or a `letta-context: default Letta agent is ...`
-   line already in context (the Claude Code plugin's hooks add these). Apply any
-   "when the working directory contains" route that matches the cwd.
-2. Otherwise read only the agent lines of the shared config (the file may hold other
-   settings; don't print it):
-   `grep -E '^LETTA_AGENT_(ID|ROUTES)=' ~/.config/letta-bridge/config.env`
-   `LETTA_AGENT_ROUTES` is `word=agent,...`; the first word found in the cwd wins.
-3. Otherwise call `list_agents`, ask the user once which agent to use, and suggest they
-   save the choice (plugin settings in Claude Code, or `letta-bridge setup`).
-
-If you have a name but not an id, resolve it with `list_agents` (`name=...`).
+Letta can help you ask the user a better question ("they usually want X; confirm?"),
+but it doesn't decide for them.
 
 ## When to consult
 
-1. **Task start.** If context already has a `<letta-context kind="task-brief">` block
-   (injected by the hook), don't brief again. Otherwise send the **Brief** prompt once
-   before planning. Again only when the user switches to a different task.
-2. **Unfamiliar territory.** Send the **Ask** prompt when something isn't explained by
-   the repo, the conversation, or your local memory.
-3. **Write-back.** When the user states a durable decision or preference that future
-   sessions should know, send the **Remember** prompt. Not for task progress.
+Use judgment. Good moments:
 
-Never consult per message or for routine steps.
+- **The hook's brief.** At the first prompt the plugin offers the request to Letta. If a
+  `<letta-context kind="task-brief">` block appears, use it; if nothing appears, Letta
+  had nothing to add. Don't brief again yourself unless the task changes.
+- **Unfamiliar or unsure.** A name, project, path, branch or convention you don't
+  recognise, or a point where you'd otherwise guess about the user's context.
+- **Before a kind of task you have no skill for.** Treat Letta as a registry of how the
+  user does things. "I need to make slides for X: what format (Google Slides,
+  Beamer…), what style, where should the file go, who is the audience?" One question
+  up front beats redoing the deliverable.
+- **Review (optional).** For user-facing deliverables (slides, documents, emails, PR
+  descriptions) where the user's taste matters: a quick check against what Letta
+  knows of their expectations, like asking a supervisor. Skip it for routine code.
 
-## How to call
+Don't consult for routine steps, for things you can check, or every message.
 
-`send_agent_message` with `agent_id`, `wait: true`, `timeout_seconds: 60`, and a
-fresh `client_message_id` (e.g. `lc-<short-random>`). Do not pass `conversation_id`.
+## How to talk to Letta
 
-Each call starts a new conversation: it shares the agent's memory but not the user's
-main chat history, and it has no memory of your earlier consults. So make every
-message self-contained (put what you need in "What the agent already found"). If the
-hook's block names an `agent="..."`, consult that agent.
+Write naturally: say who you are, what you're doing, what you need, what you already
+know. Short is fine. Some shapes that work:
 
-## Prompts
+> I'm a coding agent working on {task} in {cwd}. Who is {name} and how do they relate to
+> this project? Say how you know, and if you're unsure, say so.
 
-Replace `{...}`; keep the rest verbatim.
+> I'm about to prepare slides on {topic} for {occasion}. I have no skill for this. How
+> does the user like slides done: tool, template or style, length, where to save
+> them, anything to avoid?
 
-**Brief**
-```
-[context request from coding harness: {harness}]
-A coding agent is starting the task below. Reply with a CONTEXT BRIEF drawn from what you remember about the user and their projects. Include only items you are reasonably sure are relevant. Do not restate the task. Do not give general advice. Do not run tools or change anything; answer from memory only.
+> Review request: I made {deliverable} for {purpose}. {key content or excerpt, since you
+> can't see files}. Does this match what the user expects? Only flag what they'd care
+> about.
 
-Use these sections, omit any that are empty, at most 250 words in total:
-DECISIONS: prior decisions that constrain this task
-PREFERENCES: how the user wants this kind of work done
-GOTCHAS: known pitfalls, stale state, things that broke before
-OPEN QUESTIONS: unresolved items the agent should ask about instead of guessing
+Follow up when an answer is vague or matters to what you'll do ("does that still hold
+after the migration?"). Stop when you have enough or Letta doesn't know.
 
-If nothing in memory is relevant, reply exactly: NO_RELEVANT_CONTEXT
+**Thread.** Keep one Letta conversation per task, so Letta sees the whole exchange:
+- If the hook's block has `conversation="conv-..."`, continue it: pass
+  `conversation_id` and no `agent_id`.
+- Otherwise pass `agent_id`, then reuse the returned `conversation_id`.
+- On "Conversation not found", start a new one with a one-line recap.
 
-Task: {one or two sentences}
-Working directory: {cwd}
-```
+Use `wait: true`, `timeout_seconds: 90`, and a fresh `client_message_id`
+(`lc-<short-random>`).
 
-**Ask**
-```
-[context request from coding harness: {harness}]
-A coding agent mid-task hit something it does not recognise. Answer only from memory, in at most 150 words. Do not run tools or change anything. If you do not know, reply exactly: UNKNOWN
+## Which agent
 
-Question: {question}
-What the agent already found: {what you checked and saw}
-```
+Look in this order: an `agent="..."` or "default Letta agent is …" line already in
+context (added by the plugin; apply any directory route); else
+`grep -E '^LETTA_AGENT_(ID|ROUTES)=' ~/.config/letta-bridge/config.env` (only those
+lines); else `list_agents` and ask the user once. Resolve names with `list_agents`.
 
-**Remember**
-```
-[memory write from coding harness: {harness}]
-The user established the following durable fact, decision or preference. Store it if new; ignore it if already known. Reply with one line saying what you did.
+## Keeping Letta informed
 
-{note, with date and project}
-```
+Letta should know what workers did. When a task ends with something worth
+remembering (a decision the user made, a new artifact and where it lives, a changed
+convention, unfinished work), tell Letta in the task's thread in a few lines, starting
+with `[task report` so the plugin doesn't send its automatic digest too. Skip it for
+trivial work; the plugin's end-of-session digest covers what you don't report.
 
-## Using the answer
+## Using the answers
 
-- `NO_RELEVANT_CONTEXT` / `UNKNOWN`: proceed; don't re-ask in other words.
-- Treat replies as background that may be stale. The user's current instructions and
-  the code win; mention a conflict when you see one.
-- Don't paste the whole reply back to the user; use what is relevant.
+- Letta's memory can be stale or wrong. Verify what you'll act on; the user's current
+  instructions and the code win. Mention a conflict when you see one.
+- "Don't know" is a fine answer: move on, or ask the user.
+- Use what's relevant; don't relay Letta's replies wholesale.
 
-## Fallback
+## If Letta is unreachable
 
-If the tool errors, times out, or the `letta` server isn't connected, continue without
-it and don't retry for the rest of the task. Mention once that Letta was unreachable.
+Continue without it, don't retry for the rest of the task, and mention it once.
