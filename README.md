@@ -59,7 +59,7 @@ too: set `LETTA_BASE_URL` and use its MCP URL instead.
 
 | # | Component | Installed into | Gives you | Command |
 |---|---|---|---|---|
-| 1 | **letta-matters**: rulebook + always-loaded pointer in memory, daily review schedule | your Letta agent (Letta account) | Letta tracks matters, answers coding agents with their business context, links Paseo sessions to matters | `letta-matters/letta-matters install …` (once per agent) |
+| 1 | **letta-matters**: rulebook + always-loaded pointer in memory, daily review schedule | your Letta agent (Letta account) | Letta tracks matters, answers coding agents with their business context, links Paseo sessions to matters | `letta-matters install --agent …` (once per agent) |
 | 2 | **Letta MCP server** connection | each coding harness | the model can consult Letta (skill) | `claude mcp add …`, Codex `config.toml`, … |
 | 3 | **Letta API key** | each machine running the hooks | the automatic brief and end-of-session digest | env `LETTA_API_KEY` or macOS Keychain |
 | 4 | **letta-context plugin**: skill + hooks | Claude Code | brief at task start, skill, digest | `/plugin install …` |
@@ -70,18 +70,17 @@ can still consult Letta, but Letta has no matters to relate them to.
 
 ### 1. Letta side (once per agent)
 
+On the computer where the review should run (e.g. your Letta VM, with `paseo` installed):
+
 ```sh
 git clone https://github.com/alessandrocornacchia/letta-context
 cd letta-context/letta-matters
-./letta-matters install --agent agent-<id> --computer <computer> --dry-run   # preview
-./letta-matters install --agent agent-<id> --computer <computer>
+./letta-matters install --agent agent-<id> --memory-dir ~/.letta/agents/agent-<id>/memory --dry-run   # preview
+./letta-matters install --agent agent-<id> --memory-dir ~/.letta/agents/agent-<id>/memory
 ```
 
-Run it from any machine where the `letta` CLI is logged in to your Letta account. The
-memory files go into the agent's memory and the schedule is stored in your Letta account
-(not on that machine). `--computer` is the machine the review runs on: a computer you
-registered with `letta server` (e.g. a VM; see `letta computers list`) that can run
-`paseo`. Details, `--paseo-host`, uninstall: [letta-matters/README.md](letta-matters/README.md).
+The memory files go into the agent's memory and the schedule into your Letta account; the
+review runs on that computer. Details and uninstall: [letta-matters/README.md](letta-matters/README.md).
 
 ### 2–3. Connect Letta and store the API key (each harness / machine)
 
