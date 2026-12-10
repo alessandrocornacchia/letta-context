@@ -41,18 +41,66 @@ folder and git branch so Letta can relate the task to a matter; the hook allows 
 The start-of-task brief is capped at 2500 characters because nobody asked for it;
 the model's own questions aren't capped.
 
+## Letta side: matters registry
+
+[`letta-matters/`](letta-matters/README.md) is installed into your Letta agent, not
+into coding harnesses. Letta then tracks **matters** (high-level requests you ask it to
+follow), relates coding-agent consultations to them, fetches the business context from
+their sources (email, Slack, PRs), and links the sessions it sees in Paseo to them.
+
 ## Install
 
-You need Letta's MCP server connected in your harness (Claude Code:
-`claude mcp add --transport http letta https://api.letta.com/mcp`, then `/mcp` to
-sign in) and, for the automatic brief, a Letta API key in `LETTA_API_KEY` or the macOS
-Keychain:
+Everything targets **Letta Cloud** by default (`https://api.letta.com`): your agent, its
+memory and its schedules live in your Letta account. A self-hosted Letta server works
+too: set `LETTA_BASE_URL` and use its MCP URL instead.
+
+### What goes where
+
+| # | Component | Installed into | Gives you | Command |
+|---|---|---|---|---|
+| 1 | **letta-matters**: rulebook + always-loaded pointer in memory, daily review schedule | your Letta agent (Letta account) | Letta tracks matters, answers coding agents with their business context, links Paseo sessions to matters | `letta-matters/letta-matters install …` (once per agent) |
+| 2 | **Letta MCP server** connection | each coding harness | the model can consult Letta (skill) | `claude mcp add …`, Codex `config.toml`, … |
+| 3 | **Letta API key** | each machine running the hooks | the automatic brief and end-of-session digest | env `LETTA_API_KEY` or macOS Keychain |
+| 4 | **letta-context plugin**: skill + hooks | Claude Code | brief at task start, skill, digest | `/plugin install …` |
+| 5 | **letta-context skill** only | Codex, other agents | skill (no hooks) | `codex plugin add …`, `npx skills add …` |
+
+Do 1 once, then 2–5 for each harness you use. 1 is optional: without it, coding agents
+can still consult Letta, but Letta has no matters to relate them to.
+
+### 1. Letta side (once per agent)
 
 ```sh
-security add-generic-password -a "$USER" -s LETTA_API_KEY -w   # prompts for the key
+git clone https://github.com/alessandrocornacchia/letta-context
+cd letta-context/letta-matters
+./letta-matters install --agent agent-<id> --computer <computer> --dry-run   # preview
+./letta-matters install --agent agent-<id> --computer <computer>
 ```
 
-### Claude Code (skill + hooks)
+Run it from any machine where the `letta` CLI is logged in to your Letta account. The
+memory files go into the agent's memory and the schedule is stored in your Letta account
+(not on that machine). `--computer` is the machine the review runs on: a computer you
+registered with `letta server` (e.g. a VM; see `letta computers list`) that can run
+`paseo`. Details, `--paseo-host`, uninstall: [letta-matters/README.md](letta-matters/README.md).
+
+### 2–3. Connect Letta and store the API key (each harness / machine)
+
+MCP (the model's path to Letta):
+
+```sh
+claude mcp add --transport http letta https://api.letta.com/mcp   # then /mcp to sign in
+```
+
+Codex: append `adapters/codex/config.toml.snippet` to `~/.codex/config.toml`. Other
+harnesses: add `https://api.letta.com/mcp` as an HTTP MCP server named `letta`.
+
+API key (the hooks' path to Letta; not needed for the skill alone):
+
+```sh
+security add-generic-password -a "$USER" -s LETTA_API_KEY -w   # macOS; prompts for the key
+export LETTA_API_KEY=…                                          # elsewhere
+```
+
+### 4. Claude Code (skill + hooks)
 
 ```
 /plugin install letta-context --marketplace alessandrocornacchia/letta-context
@@ -78,28 +126,34 @@ Claude Code then asks for the plugin settings:
 Change them later from `/plugin`. Not sure which agents your key can see? Run
 `python3 ~/.claude/plugins/cache/letta-context/letta-context/*/bin/letta-bridge setup --list`.
 
-### Codex (skill)
+### 5. Codex and other agents (skill)
 
 ```sh
 codex plugin marketplace add alessandrocornacchia/letta-context
 codex plugin add letta-context@letta-context
 ```
 
-Codex plugins can't carry hooks, so the model briefs itself through the skill. Pick
-the agent once with `letta-bridge setup` (writes `~/.config/letta-bridge/config.env`,
-which the skill reads), or let the skill ask you the first time.
+Codex plugins can't carry hooks, so the model consults Letta through the skill. Pick the
+agent once with `letta-bridge setup` (writes `~/.config/letta-bridge/config.env`, which
+the skill reads), or let the skill ask you the first time. Optional automatic brief: add
+a `UserPromptSubmit` hook running
+`python3 ~/.codex/plugins/cache/letta-context/letta-context/<version>/bin/letta-bridge hook --format codex`
+(see `adapters/codex/`).
 
-Optional automatic brief: add a `UserPromptSubmit` hook running
-`python3 <repo>/bin/letta-bridge hook --format codex` (see `adapters/codex/`).
-
-### Any other agent (skill)
+Other agents:
 
 ```sh
 npx skills add alessandrocornacchia/letta-context
 ```
 
-Installs the skill into the agents `skills` supports (Cursor, Gemini CLI, …).
-Connect Letta's MCP server there too. For Antigravity see `adapters/antigravity/`.
+Installs the skill into the agents `skills` supports (Cursor, Gemini CLI, …). For
+Antigravity see `adapters/antigravity/`.
+
+### Uninstall
+
+- Letta side: `letta-matters/letta-matters uninstall --agent agent-<id>` (keeps your
+  matters unless `--purge-data`).
+- Claude Code: `/plugin uninstall letta-context`. Codex: `codex plugin remove letta-context`.
 
 ## How the agent is chosen
 
@@ -127,6 +181,7 @@ see: `letta-bridge setup --list` shows what the key sees.
 | `bin/letta-bridge` | Runs the bridge from the plugin folder, no install. |
 | `src/letta_bridge/` | Hooks, REST client, transcript digest, config, `setup`. |
 | `tests/` | `python3 -m unittest discover -s tests` |
+| `letta-matters/` | Letta side: matters rulebook, system pointer, review schedule, installer (`bash letta-matters/tests/test-install.sh`) |
 
 ## Behaviour
 
