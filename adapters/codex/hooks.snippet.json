@@ -6,7 +6,7 @@
           {
             "type": "command",
             "command": "LETTA_HARNESS=codex python3 /path/to/letta-context/bin/letta-bridge hook --format codex",
-            "timeout": 40
+            "timeout": 135
           }
         ]
       }
