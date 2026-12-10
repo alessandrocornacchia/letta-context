@@ -1,0 +1,35 @@
+{
+  "name": "letta-context",
+  "version": "0.3.0",
+  "description": "Consult your Letta memory agent for context: an automatic brief at task start (hook) and on-demand questions mid-task (skill, via Letta's MCP server).",
+  "author": { "name": "Alessandro Cornacchia" },
+  "keywords": ["letta", "memory", "context", "mcp"],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "userConfig": {
+    "agent": {
+      "type": "string",
+      "title": "Letta agent",
+      "description": "Default agent to consult: its name (e.g. NIKA-dev) or id (agent-...). `letta-bridge setup` lists the agents your API key can see.",
+      "default": ""
+    },
+    "routes": {
+      "type": "string",
+      "title": "Per-directory agents",
+      "description": "Optional. Use another agent when the working directory contains a word: word=agent, comma-separated (e.g. nika=NIKA-dev).",
+      "default": ""
+    },
+    "auto_brief": {
+      "type": "boolean",
+      "title": "Brief at task start",
+      "description": "Send the first substantive prompt of each session to Letta and add its brief to the context.",
+      "default": true
+    },
+    "keychain_service": {
+      "type": "string",
+      "title": "Keychain service for the API key",
+      "description": "macOS Keychain generic-password service holding the Letta API key (account = your user). LETTA_API_KEY in the environment takes precedence.",
+      "default": "LETTA_API_KEY"
+    }
+  }
+}

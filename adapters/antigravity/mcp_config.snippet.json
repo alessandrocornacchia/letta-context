@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "letta": {
+      "serverUrl": "https://api.letta.com/mcp",
+      "headers": { "Authorization": "Bearer <LETTA_API_KEY>" }
+    }
+  }
+}

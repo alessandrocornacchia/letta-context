@@ -1,0 +1,11 @@
+{
+  "name": "letta-context",
+  "owner": { "name": "Alessandro Cornacchia" },
+  "plugins": [
+    {
+      "name": "letta-context",
+      "source": "./",
+      "description": "Consult your Letta memory agent at task start and on unfamiliar territory."
+    }
+  ]
+}

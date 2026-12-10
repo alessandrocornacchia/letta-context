@@ -1,0 +1,17 @@
+[project]
+name = "letta-context-bridge"
+version = "0.3.0"
+description = "Task-start hook that consults a Letta agent; pairs with the letta-context skill and Letta's native MCP."
+requires-python = ">=3.10"
+# Stdlib only, so the hook starts fast.
+dependencies = []
+
+[project.scripts]
+letta-bridge = "letta_bridge.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/letta_bridge"]

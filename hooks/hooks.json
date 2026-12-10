@@ -1,0 +1,27 @@
+{
+  "description": "letta-context: brief from Letta at task start",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/letta-bridge\" session-start",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/letta-bridge\" hook --format claude",
+            "timeout": 40
+          }
+        ]
+      }
+    ]
+  }
+}

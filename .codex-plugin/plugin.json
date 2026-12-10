@@ -1,0 +1,13 @@
+{
+  "name": "letta-context",
+  "version": "0.3.0",
+  "description": "Consult your Letta memory agent for context at task start and on unfamiliar territory, through Letta's MCP server.",
+  "author": { "name": "Alessandro Cornacchia" },
+  "keywords": ["letta", "memory", "context"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Letta Context",
+    "shortDescription": "Ask your Letta memory agent for context",
+    "category": "Productivity"
+  }
+}

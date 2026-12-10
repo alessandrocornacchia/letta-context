@@ -1,0 +1,192 @@
+"""Stdlib-only Letta REST client for the hook: timeout, circuit breaker, output cap.
+
+Each brief runs in a new conversation (POST /v1/conversations/?agent_id=...), the same
+model the native MCP's send_agent_message uses: it shares the agent's memory but stays
+out of the user's main chat thread. Never raises.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import prompts
+from .config import Config
+
+
+@dataclass
+class Result:
+    ok: bool
+    text: str = ""  # empty when ok and Letta had nothing relevant
+    reason: str = ""  # set when not ok
+    agent_id: str = ""
+    conversation_id: str = ""
+
+
+class _Breaker:
+    """After a failure, skip calls for `cooldown_s`: a dead Letta costs one timeout, not one per prompt."""
+
+    def __init__(self, cfg: Config):
+        self.path: Path = cfg.state_dir / "breaker.json"
+        self.cooldown = cfg.cooldown_s
+
+    def open_reason(self) -> str | None:
+        try:
+            data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return None
+        if time.time() < data.get("until", 0):
+            return f"cooling down after error: {data.get('reason', '?')}"
+        return None
+
+    def trip(self, reason: str) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps({"until": time.time() + self.cooldown, "reason": reason[:200]}))
+        except OSError:
+            pass
+
+    def reset(self) -> None:
+        try:
+            self.path.unlink()
+        except OSError:
+            pass
+
+
+class _Error(Exception):
+    pass
+
+
+def _post(cfg: Config, key: str, path: str, body: dict, timeout: float) -> dict:
+    headers = {"Content-Type": "application/json", "User-Agent": "letta-context-bridge/0.3"}
+    headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(
+        cfg.base_url + path, data=json.dumps(body).encode(), headers=headers, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=max(timeout, 0.5)) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as e:
+        raise _Error(f"HTTP {e.code} on {path.split('?')[0]}") from e
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+        raise _Error(f"{type(e).__name__}: {e}") from e
+
+
+def _get(cfg: Config, key: str, path: str, timeout: float) -> object:
+    req = urllib.request.Request(
+        cfg.base_url + path,
+        headers={"Authorization": f"Bearer {key}", "User-Agent": "letta-context-bridge/0.3"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=max(timeout, 0.5)) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as e:
+        raise _Error(f"HTTP {e.code} on {path.split('?')[0]}") from e
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+        raise _Error(f"{type(e).__name__}: {e}") from e
+
+
+def list_agents(cfg: Config, key: str, name: str = "", timeout: float = 30) -> list[dict]:
+    q = {"limit": "100"}
+    if name:
+        q["name"] = name
+    data = _get(cfg, key, "/v1/agents/?" + urllib.parse.urlencode(q), timeout)
+    items = data if isinstance(data, list) else (data or {}).get("agents", [])
+    return [a for a in items if isinstance(a, dict) and "id" in a]
+
+
+def resolve_agent(cfg: Config, key: str, ref: str, timeout: float) -> str:
+    """Agent name or id -> id. Names are looked up once and cached in the state dir."""
+    if ref.startswith("agent-"):
+        return ref
+    cache = cfg.state_dir / "agent-names.json"
+    try:
+        known = json.loads(cache.read_text())
+    except (OSError, ValueError):
+        known = {}
+    if ref in known:
+        return known[ref]
+    matches = [a for a in list_agents(cfg, key, ref, timeout) if a.get("name") == ref]
+    if len(matches) != 1:
+        raise _Error(f"agent name '{ref}' matched {len(matches)} agents visible to the API key")
+    known[ref] = matches[0]["id"]
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(known))
+    except OSError:
+        pass
+    return known[ref]
+
+
+def _assistant_text(data: dict) -> str:
+    parts: list[str] = []
+    for msg in data.get("messages", []):
+        if msg.get("message_type") != "assistant_message":
+            continue
+        content = msg.get("content")
+        if isinstance(content, str):
+            parts.append(content)
+        elif isinstance(content, list):
+            parts.extend(p.get("text", "") for p in content if isinstance(p, dict))
+    return "\n".join(p for p in parts if p).strip()
+
+
+def _cap(text: str, max_chars: int) -> str:
+    if len(text) <= max_chars:
+        return text
+    return text[: max_chars - 20].rstrip() + "\n[...truncated]"
+
+
+def brief(cfg: Config, task: str, cwd: str = "") -> Result:
+    agent_ref = cfg.agent_for(cwd)
+    if not agent_ref:
+        return Result(False, reason="no agent configured (plugin setting 'agent' or LETTA_AGENT_ID)")
+    breaker = _Breaker(cfg)
+    if reason := breaker.open_reason():
+        return Result(False, reason=reason)
+    key, _ = cfg.resolve_api_key()  # after the breaker check: no Keychain call while cooling down
+    if not key:
+        return Result(False, reason="no API key (env, config.env or Keychain)")
+
+    deadline = time.monotonic() + cfg.timeout
+    msg = prompts.BRIEF_TEMPLATE.format(
+        harness=cfg.harness,
+        max_words=cfg.max_words,
+        no_context=prompts.NO_CONTEXT,
+        task=task.strip()[:4000],
+        cwd=cwd or "(unknown)",
+    )
+    agent = agent_ref
+    try:
+        agent = resolve_agent(cfg, key, agent_ref, deadline - time.monotonic())
+        conv = _post(
+            cfg,
+            key,
+            "/v1/conversations/?" + urllib.parse.urlencode({"agent_id": agent}),
+            {"description": f"letta-context brief ({cfg.harness})"},
+            deadline - time.monotonic(),
+        )
+        conv_id = conv.get("id", "")
+        if not conv_id:
+            raise _Error("conversation create returned no id")
+        reply = _post(
+            cfg,
+            key,
+            f"/v1/conversations/{urllib.parse.quote(conv_id)}/messages",
+            {"input": msg, "streaming": False},
+            deadline - time.monotonic(),
+        )
+    except _Error as e:
+        breaker.trip(str(e))
+        return Result(False, reason=str(e), agent_id=agent)
+
+    breaker.reset()
+    text = _assistant_text(reply)
+    if not text or text.strip(" .").upper() == prompts.NO_CONTEXT:
+        text = ""
+    return Result(True, text=_cap(text, cfg.max_chars), agent_id=agent, conversation_id=conv_id)
