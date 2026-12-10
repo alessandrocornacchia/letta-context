@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# letta-matters: install / uninstall the matters registry into a Letta agent.
+#
+#   letta-matters install    --agent ID [--paseo-host HOST] [--every 1d] [--memory-dir DIR] [--dry-run]
+#   letta-matters uninstall  --agent ID [--memory-dir DIR] [--purge-data] [--yes] [--dry-run]
+#   letta-matters status     --agent ID [--paseo-host HOST] [--memory-dir DIR]
+#   letta-matters run-once   --agent ID [--paseo-host HOST]   # one supervised review in ~1 minute
+#
+# Run it where the Letta agent's scheduler runs (e.g. the Letta VM), with the `letta` CLI.
+#
+# What install does (all steps idempotent):
+#   1. Adds reference/matters.md (rulebook, read on demand) and system/matters.md (short
+#      pointer, always in context) to the agent's memory, either
+#        - via the server's memory git repo ($LETTA_BASE_URL/v1/git/<agent>/state.git):
+#          fresh temporary clone, commit, push (default); or
+#        - with --memory-dir DIR: directly in that memory git checkout, commit, and push
+#          if it has a remote (use this when the server doesn't serve memory over git).
+#   2. (Re)creates the Letta schedule "matters-review" from schedule/matters-review.prompt.md.
+#      --paseo-host HOST makes the review call `paseo --host HOST …` (Paseo on another machine).
+# Uninstall removes both. Matter files (matters/) are kept unless --purge-data.
+#
+# Environment: LETTA_BASE_URL (default https://api.letta.com), LETTA_API_KEY (on macOS the
+# Keychain item LETTA_API_KEY is used if unset), LETTA_MATTERS_AGENT (default for --agent).
+# The key reaches git through a credential helper reading the environment: never written
+# to disk or put on a command line.
+
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Memory files we own, relative to the agent's memory root (sources under memory/ here).
+#   reference/matters.md  the rulebook, read on demand
+#   system/matters.md     a short pointer, always in context, so every conversation knows
+NOTES=("reference/matters.md" "system/matters.md")
+RULEBOOK="reference/matters.md"
+PROMPT_SRC="$HERE/schedule/matters-review.prompt.md"
+CRON_NAME="matters-review"
+CRON_ONCE="matters-review-once"
+CRON_DESC="Daily review: link Paseo sessions to existing matters (letta-matters)"
+
+AGENT="${LETTA_MATTERS_AGENT:-}"
+BASE_URL="${LETTA_BASE_URL:-https://api.letta.com}"
+MEMORY_DIR=""
+PASEO_HOST=""
+EVERY="1d"
+DRY_RUN=0
+PURGE=0
+YES=0
+
+die() { echo "letta-matters: $*" >&2; exit 1; }
+say() { echo "• $*"; }
+
+usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+cmd="${1:-}"; [ -n "$cmd" ] || usage 1; shift
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --agent) AGENT="$2"; shift 2 ;;
+    --every) EVERY="$2"; shift 2 ;;
+    --memory-dir) MEMORY_DIR="$2"; shift 2 ;;
+    --paseo-host) PASEO_HOST="$2"; shift 2 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --purge-data) PURGE=1; shift ;;
+    --yes) YES=1; shift ;;
+    -h|--help) usage 0 ;;
+    *) die "unknown option: $1" ;;
+  esac
+done
+[ -n "$AGENT" ] || die "--agent is required (the agent id on the Letta server you install into)"
+[[ "$AGENT" == agent-* ]] || die "--agent must be an agent id (agent-…)"
+command -v letta >/dev/null || die "the letta CLI (Letta Code) is not on PATH"
+command -v git >/dev/null || die "git is not on PATH"
+
+api_key() {
+  if [ -n "${LETTA_API_KEY:-}" ]; then printf '%s' "$LETTA_API_KEY"; return; fi
+  if [ -x /usr/bin/security ]; then
+    /usr/bin/security find-generic-password -a "$USER" -s LETTA_API_KEY -w 2>/dev/null && return
+  fi
+  die "no Letta API key: set LETTA_API_KEY (or, on macOS, the Keychain item LETTA_API_KEY)"
+}
+
+# git with Letta credentials taken from $LETTA_MATTERS_TOKEN at call time.
+lgit() {
+  git -c credential.helper= \
+      -c 'credential.helper=!f() { echo username=letta; echo "password=$LETTA_MATTERS_TOKEN"; }; f' \
+      -c user.name="${GIT_AUTHOR_NAME:-$(git config --global user.name || echo letta-matters)}" \
+      -c user.email="${GIT_AUTHOR_EMAIL:-$(git config --global user.email || echo letta-matters@localhost)}" \
+      "$@"
+}
+
+WORK=""
+cleanup() { if [ -n "$WORK" ]; then rm -rf "$WORK"; fi; }
+trap cleanup EXIT
+
+MEM=""  # the memory checkout we operate on
+
+open_memory() {
+  if [ -n "$MEMORY_DIR" ]; then
+    [ -d "$MEMORY_DIR/.git" ] || die "--memory-dir $MEMORY_DIR is not a git checkout"
+    if [ -n "$(git -C "$MEMORY_DIR" status --porcelain)" ]; then
+      say "memory: note, $MEMORY_DIR has uncommitted changes; only our files will be committed"
+    fi
+    MEM="$MEMORY_DIR"
+    return
+  fi
+  clone_memory
+  MEM="$WORK/memory"
+}
+
+clone_memory() {
+  export LETTA_MATTERS_TOKEN; LETTA_MATTERS_TOKEN="$(api_key)"
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/letta-matters.XXXXXX")"
+  # Latest version only: the memory history can be long, and Letta rate-limits big fetches.
+  local attempt
+  for attempt in 1 2 3; do
+    if lgit clone --quiet --depth 1 "$BASE_URL/v1/git/$AGENT/state.git" "$WORK/memory"; then
+      return
+    fi
+    rm -rf "$WORK/memory"
+    [ "$attempt" -lt 3 ] && { say "memory: clone failed, retrying in $((attempt * 10))s"; sleep $((attempt * 10)); }
+  done
+  die "could not clone the agent's memory (rate limit, network, or the API key can't access $AGENT)"
+}
+
+# Commit staged changes (if any) and push, or show them in dry-run mode.
+commit_push() {  # $1 = message, rest = paths to commit (only those)
+  local msg="$1"; shift
+  if git -C "$MEM" diff --cached --quiet -- "$@"; then
+    say "memory: already up to date"
+    return
+  fi
+  if [ "$DRY_RUN" = 1 ]; then
+    say "memory: would commit \"$msg\":"
+    git -C "$MEM" diff --cached --stat -- "$@" | sed 's/^/    /'
+    git -C "$MEM" reset --quiet -- "$@"  # leave a --memory-dir checkout as we found it
+    return
+  fi
+  lgit -C "$MEM" commit --quiet -m "$msg" -- "$@"
+  if git -C "$MEM" remote get-url origin >/dev/null 2>&1; then
+    if [ -z "$MEMORY_DIR" ]; then
+      lgit -C "$MEM" push --quiet origin HEAD || die "push to the agent's memory failed"
+    else
+      LETTA_MATTERS_TOKEN="$(api_key 2>/dev/null || true)" lgit -C "$MEM" push --quiet origin HEAD \
+        || say "memory: committed locally; push to origin failed (Letta may sync it itself; check with status)"
+    fi
+    say "memory: committed and pushed \"$msg\""
+  else
+    say "memory: committed \"$msg\" (no remote to push to)"
+  fi
+}
+
+cron_exists() {  # $1 = name
+  letta cron list --agent "$AGENT" 2>/dev/null | python3 -c '
+import json, sys
+name = sys.argv[1]
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    sys.exit(1)
+items = d if isinstance(d, list) else d.get("tasks", d.get("crons", []))
+sys.exit(0 if any(isinstance(t, dict) and t.get("name") == name for t in items) else 1)
+' "$1"
+}
+
+cron_delete() {  # $1 = name
+  if cron_exists "$1"; then
+    if [ "$DRY_RUN" = 1 ]; then say "schedule: would delete \"$1\""; return; fi
+    letta cron delete "$1" >/dev/null && say "schedule: deleted \"$1\""
+  fi
+}
+
+render_note() {  # $1 = memory path; the rulebook also says where Paseo runs (--paseo-host)
+  cat "$HERE/memory/$1"
+  if [ "$1" = "$RULEBOOK" ] && [ -n "$PASEO_HOST" ]; then
+    printf '\n## Where Paseo runs\n\nPaseo runs on another machine: add `--host %s` to every `paseo` command\n(e.g. `paseo --host %s ls -a -g --json`).\n' "$PASEO_HOST" "$PASEO_HOST"
+  fi
+}
+
+note_current() {  # $1 = memory path; is it identical to what install would write?
+  local f="$MEM/$1" tmp
+  [ -f "$f" ] || return 1
+  tmp="$(mktemp "${TMPDIR:-/tmp}/letta-matters-note.XXXXXX")"
+  render_note "$1" > "$tmp"
+  if cmp -s "$tmp" "$f"; then rm -f "$tmp"; return 0; fi
+  rm -f "$tmp"; return 1
+}
+
+render_prompt() {  # the prompt, with `paseo` pointed at --paseo-host when given
+  if [ -n "$PASEO_HOST" ]; then
+    sed "s/\`paseo /\`paseo --host $PASEO_HOST /g" "$PROMPT_SRC"
+  else
+    cat "$PROMPT_SRC"
+  fi
+}
+
+cron_add() {  # $1 = name, rest = timing args
+  local name="$1"; shift
+  if [ "$DRY_RUN" = 1 ]; then say "schedule: would create \"$name\" ($*) for $AGENT"; return; fi
+  letta cron add --name "$name" --description "$CRON_DESC" --prompt "$(render_prompt)" \
+    --agent "$AGENT" "$@" >/dev/null
+  say "schedule: created \"$name\" ($*)"
+}
+
+case "$cmd" in
+  install)
+    for f in "${NOTES[@]}"; do [ -f "$HERE/memory/$f" ] || die "package file memory/$f missing"; done
+    [ -f "$PROMPT_SRC" ] || die "package file schedule/ prompt missing"
+    if [ "$DRY_RUN" = 1 ]; then say "dry run: nothing will be changed"; fi
+    open_memory
+    if [ "$DRY_RUN" = 1 ] && [ -n "$MEMORY_DIR" ]; then
+      for f in "${NOTES[@]}"; do
+        if note_current "$f"; then say "memory: $f up to date"
+        else say "memory: would write $f in $MEM and commit"; fi
+      done
+    else
+      for f in "${NOTES[@]}"; do
+        mkdir -p "$MEM/$(dirname "$f")"
+        render_note "$f" > "$MEM/$f"
+        git -C "$MEM" add "$f"
+      done
+      commit_push "matters: install rulebook and system pointer (letta-matters)" "${NOTES[@]}"
+    fi
+    cron_delete "$CRON_NAME"
+    cron_add "$CRON_NAME" --every "$EVERY"
+    [ "$DRY_RUN" = 1 ] || say "done. First run in about $EVERY; for a supervised run now: letta-matters run-once"
+    ;;
+
+  uninstall)
+    [ "$DRY_RUN" = 1 ] && say "dry run: nothing will be changed"
+    cron_delete "$CRON_NAME"
+    cron_delete "$CRON_ONCE"
+    open_memory
+    installed=()
+    for f in "${NOTES[@]}"; do
+      if git -C "$MEM" ls-files --error-unmatch "$f" >/dev/null 2>&1; then
+        installed+=("$f")
+        [ "$DRY_RUN" = 1 ] || git -C "$MEM" rm --quiet "$f"
+      fi
+    done
+    if [ "$PURGE" = 1 ] && [ -d "$MEM/matters" ]; then
+      n=$(find "$MEM/matters" -type f | wc -l | tr -d ' ')
+      if [ "$YES" != 1 ] && [ "$DRY_RUN" != 1 ]; then
+        read -r -p "Delete matters/ ($n files) from the agent's memory? Git history keeps them. Type 'delete': " ans
+        [ "$ans" = "delete" ] || die "aborted; nothing was deleted from memory"
+      fi
+      [ "$DRY_RUN" = 1 ] || git -C "$MEM" rm -r --quiet matters
+    elif [ -d "$MEM/matters" ]; then
+      say "memory: keeping matters/ (use --purge-data to remove it)"
+    fi
+    paths=()
+    if [ "${#installed[@]}" -gt 0 ]; then paths+=("${installed[@]}"); fi
+    if [ "$PURGE" = 1 ] && ! git -C "$MEM" diff --cached --quiet -- matters; then
+      paths+=(matters)
+    fi
+    if [ "$DRY_RUN" = 1 ]; then
+      if [ "${#installed[@]}" -gt 0 ]; then say "memory: would remove ${installed[*]} and commit"; fi
+      if [ "$PURGE" = 1 ] && [ -d "$MEM/matters" ]; then say "memory: would remove matters/ and commit"; fi
+    elif [ "${#paths[@]}" -gt 0 ]; then
+      commit_push "matters: uninstall (letta-matters)" "${paths[@]}"
+    else
+      say "memory: nothing installed"
+    fi
+    ;;
+
+  status)
+    for n in "$CRON_NAME" "$CRON_ONCE"; do
+      if cron_exists "$n"; then say "schedule \"$n\": installed"; letta cron get "$n" 2>/dev/null | sed 's/^/    /' | head -20
+      else say "schedule \"$n\": not installed"; fi
+    done
+    open_memory
+    for f in "${NOTES[@]}"; do
+      if [ -f "$MEM/$f" ]; then
+        if note_current "$f"; then say "memory: $f installed (current)"
+        else say "memory: $f installed (differs from this package with these options; re-run install to update)"; fi
+      else
+        say "memory: $f not installed"
+      fi
+    done
+    m=$( (find "$MEM/matters" -maxdepth 1 -name '*.md' ! -name '_*' 2>/dev/null || true) | wc -l | tr -d ' ')
+    a=$( (find "$MEM/matters/archive" -name '*.md' 2>/dev/null || true) | wc -l | tr -d ' ')
+    say "memory: $m active matters, $a archived"
+    if [ -f "$MEM/matters/_reviews.md" ]; then say "last reviews:"; tail -3 "$MEM/matters/_reviews.md" | sed 's/^/    /'; fi
+    ;;
+
+  run-once)
+    [ -f "$PROMPT_SRC" ] || die "prompt file missing next to the script"
+    cron_delete "$CRON_ONCE"
+    cron_add "$CRON_ONCE" --at "in 1m" --once
+    say "watch it in Letta (a new conversation), then: letta-matters status"
+    ;;
+
+  *) usage 1 ;;
+esac

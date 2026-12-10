@@ -37,6 +37,15 @@ model uses Letta's MCP server. Both use the same conversation when the hook open
 The start-of-task brief is capped at 2500 characters because nobody asked for it;
 the model's own questions aren't capped.
 
+## Letta side: matters registry
+
+[`letta-matters/`](letta-matters/README.md) is installed into Letta, not into coding
+harnesses. It adds a rulebook and a short always-loaded pointer to the agent's memory,
+and a daily schedule. Letta then tracks **matters** (high-level requests you ask it to
+follow), relates coding-agent consultations to them, fetches the business context from
+their sources (email, Slack, PRs), and links the sessions it sees in Paseo to them.
+Install and uninstall with one script; see its README.
+
 ## Install
 
 You need Letta's MCP server connected in your harness (Claude Code:
@@ -123,6 +132,7 @@ see: `letta-bridge setup --list` shows what the key sees.
 | `bin/letta-bridge` | Runs the bridge from the plugin folder, no install. |
 | `src/letta_bridge/` | Hooks, REST client, transcript digest, config, `setup`. |
 | `tests/` | `python3 -m unittest discover -s tests` |
+| `letta-matters/` | Letta side: matters rulebook, system pointer, review schedule, installer (`bash letta-matters/tests/test-install.sh`) |
 
 ## Behaviour
 
