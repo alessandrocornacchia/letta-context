@@ -73,7 +73,7 @@ def _post(cfg: Config, key: str, path: str, body: dict, timeout: float) -> dict:
             return json.load(resp)
     except urllib.error.HTTPError as e:
         raise _Error(f"HTTP {e.code} on {path.split('?')[0]}") from e
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+    except Exception as e:  # URLError, timeouts, IncompleteRead, bad JSON: all mean "unavailable"
         raise _Error(f"{type(e).__name__}: {e}") from e
 
 
@@ -87,7 +87,7 @@ def _get(cfg: Config, key: str, path: str, timeout: float) -> object:
             return json.load(resp)
     except urllib.error.HTTPError as e:
         raise _Error(f"HTTP {e.code} on {path.split('?')[0]}") from e
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+    except Exception as e:  # URLError, timeouts, IncompleteRead, bad JSON: all mean "unavailable"
         raise _Error(f"{type(e).__name__}: {e}") from e
 
 
@@ -142,51 +142,78 @@ def _cap(text: str, max_chars: int) -> str:
     return text[: max_chars - 20].rstrip() + "\n[...truncated]"
 
 
-def brief(cfg: Config, task: str, cwd: str = "") -> Result:
+def _prepare(cfg: Config, cwd: str) -> tuple[str, str] | Result:
+    """Return (agent_ref, key), or a failed Result explaining why we can't call Letta."""
     agent_ref = cfg.agent_for(cwd)
     if not agent_ref:
         return Result(False, reason="no agent configured (plugin setting 'agent' or LETTA_AGENT_ID)")
-    breaker = _Breaker(cfg)
-    if reason := breaker.open_reason():
+    if reason := _Breaker(cfg).open_reason():
         return Result(False, reason=reason)
     key, _ = cfg.resolve_api_key()  # after the breaker check: no Keychain call while cooling down
     if not key:
         return Result(False, reason="no API key (env, config.env or Keychain)")
+    return agent_ref, key
 
-    deadline = time.monotonic() + cfg.timeout
-    msg = prompts.BRIEF_TEMPLATE.format(
-        harness=cfg.harness,
-        max_words=cfg.max_words,
-        no_context=prompts.NO_CONTEXT,
-        task=task.strip()[:4000],
-        cwd=cwd or "(unknown)",
-    )
-    agent = agent_ref
+
+def _converse(cfg: Config, key: str, agent: str, conv_id: str, text: str,
+              description: str, deadline: float) -> tuple[str, dict]:
+    """Send `text` into conv_id, or into a new conversation if conv_id is empty/unknown."""
+    if conv_id:
+        try:
+            reply = _post(cfg, key, f"/v1/conversations/{urllib.parse.quote(conv_id)}/messages",
+                          {"input": text, "streaming": False}, deadline - time.monotonic())
+            return conv_id, reply
+        except _Error as e:
+            if "HTTP 404" not in str(e):
+                raise
+    conv = _post(cfg, key, "/v1/conversations/?" + urllib.parse.urlencode({"agent_id": agent}),
+                 {"description": description}, deadline - time.monotonic())
+    conv_id = conv.get("id", "")
+    if not conv_id:
+        raise _Error("conversation create returned no id")
+    reply = _post(cfg, key, f"/v1/conversations/{urllib.parse.quote(conv_id)}/messages",
+                  {"input": text, "streaming": False}, deadline - time.monotonic())
+    return conv_id, reply
+
+
+def _call(cfg: Config, cwd: str, text: str, description: str, timeout: float,
+          conv_id: str = "", agent_id: str = "") -> Result:
+    prep = _prepare(cfg, cwd)
+    if isinstance(prep, Result):
+        return prep
+    agent_ref, key = prep
+    breaker = _Breaker(cfg)
+    deadline = time.monotonic() + timeout
+    agent = agent_id or agent_ref
     try:
-        agent = resolve_agent(cfg, key, agent_ref, deadline - time.monotonic())
-        conv = _post(
-            cfg,
-            key,
-            "/v1/conversations/?" + urllib.parse.urlencode({"agent_id": agent}),
-            {"description": f"letta-context brief ({cfg.harness})"},
-            deadline - time.monotonic(),
-        )
-        conv_id = conv.get("id", "")
-        if not conv_id:
-            raise _Error("conversation create returned no id")
-        reply = _post(
-            cfg,
-            key,
-            f"/v1/conversations/{urllib.parse.quote(conv_id)}/messages",
-            {"input": msg, "streaming": False},
-            deadline - time.monotonic(),
-        )
+        agent = resolve_agent(cfg, key, agent, deadline - time.monotonic())
+        conv_id, reply = _converse(cfg, key, agent, conv_id, text, description, deadline)
     except _Error as e:
         breaker.trip(str(e))
         return Result(False, reason=str(e), agent_id=agent)
-
     breaker.reset()
-    text = _assistant_text(reply)
-    if not text or text.strip(" .").upper() == prompts.NO_CONTEXT:
-        text = ""
-    return Result(True, text=_cap(text, cfg.max_chars), agent_id=agent, conversation_id=conv_id)
+    return Result(True, text=_assistant_text(reply), agent_id=agent, conversation_id=conv_id)
+
+
+def brief(cfg: Config, task: str, cwd: str = "") -> Result:
+    """Offer the request to Letta; it replies SKIP or a short brief. Opens the task's thread."""
+    msg = prompts.BRIEF_TEMPLATE.format(
+        harness=cfg.harness, max_words=cfg.max_words, skip=prompts.SKIP,
+        task=task.strip()[:4000], cwd=cwd or "(unknown)",
+    )
+    res = _call(cfg, cwd, msg, f"letta-context task ({cfg.harness})", cfg.timeout)
+    if res.ok:
+        # Letta decides relevance: SKIP (or similar) means inject nothing.
+        res.text = "" if prompts.is_skip(res.text) else _cap(res.text, cfg.max_chars)
+    return res
+
+
+def report(cfg: Config, digest: str, cwd: str = "", conv_id: str = "", agent_id: str = "") -> Result:
+    """Send an end-of-session digest so the main assistant stays in the loop.
+
+    Goes into the task's conversation when known, else a new one. Not latency-sensitive:
+    it runs in a detached process after the session ends.
+    """
+    msg = prompts.REPORT_TEMPLATE.format(harness=cfg.harness, cwd=cwd or "(unknown)", digest=digest)
+    return _call(cfg, cwd, msg, f"letta-context report ({cfg.harness})", max(cfg.timeout, 90),
+                 conv_id=conv_id, agent_id=agent_id)

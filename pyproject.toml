@@ -1,6 +1,6 @@
 [project]
 name = "letta-context-bridge"
-version = "0.3.0"
+version = "0.4.0"
 description = "Task-start hook that consults a Letta agent; pairs with the letta-context skill and Letta's native MCP."
 requires-python = ">=3.10"
 # Stdlib only, so the hook starts fast.

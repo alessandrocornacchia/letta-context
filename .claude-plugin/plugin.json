@@ -1,9 +1,16 @@
 {
   "name": "letta-context",
-  "version": "0.3.0",
-  "description": "Consult your Letta memory agent for context: an automatic brief at task start (hook) and on-demand questions mid-task (skill, via Letta's MCP server).",
-  "author": { "name": "Alessandro Cornacchia" },
-  "keywords": ["letta", "memory", "context", "mcp"],
+  "version": "0.4.0",
+  "description": "Context continuity with your Letta main assistant: Letta can chime in at task start, workers ask it about people, projects, artifacts and your preferences when unsure, and it's kept informed of what workers did.",
+  "author": {
+    "name": "Alessandro Cornacchia"
+  },
+  "keywords": [
+    "letta",
+    "memory",
+    "context",
+    "mcp"
+  ],
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",
   "userConfig": {
@@ -21,8 +28,14 @@
     },
     "auto_brief": {
       "type": "boolean",
-      "title": "Brief at task start",
-      "description": "Send the first substantive prompt of each session to Letta and add its brief to the context.",
+      "title": "Offer tasks to Letta",
+      "description": "Offer the first substantive prompt of each session to Letta. It replies only when it has context that would change how the task is done; otherwise nothing is added.",
+      "default": true
+    },
+    "report": {
+      "type": "boolean",
+      "title": "Keep Letta in the loop",
+      "description": "When a session ends, send Letta a digest (your requests, files changed, git actions, the agent's last message) so your main assistant knows what workers did. Skipped for trivial sessions and when the agent already reported.",
       "default": true
     },
     "keychain_service": {

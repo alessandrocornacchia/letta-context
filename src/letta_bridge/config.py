@@ -49,6 +49,7 @@ class Config:
     routes: list[tuple[str, str]] = field(default_factory=list)
     harness: str = "unknown"
     auto_brief: bool = True
+    report: bool = True  # send an end-of-session digest to Letta
     timeout: float = 30.0  # seconds, whole consult (create conversation + reply)
     max_chars: int = 2500  # hard cap on injected text
     max_words: int = 250  # length requested from the agent
@@ -99,6 +100,7 @@ class Config:
             agent_id=get("LETTA_AGENT_ID", option="AGENT") or None,
             routes=_parse_routes(get("LETTA_AGENT_ROUTES", option="ROUTES")),
             harness=get("LETTA_HARNESS", "claude-code" if in_plugin else "unknown"),
+            report=get("LETTA_REPORT", "true", option="REPORT").lower() not in {"0", "false", "no", "off"},
             auto_brief=get("LETTA_AUTO_BRIEF", "true", option="AUTO_BRIEF").lower() not in {"0", "false", "no", "off"},
             timeout=float(get("LETTA_TIMEOUT", "30")),
             max_chars=int(get("LETTA_MAX_CHARS", "2500")),
