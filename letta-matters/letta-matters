@@ -1,27 +1,23 @@
 #!/usr/bin/env bash
 # letta-matters: install / uninstall the matters registry into a Letta agent.
 #
-#   letta-matters install    --agent ID [--computer NAME] [--paseo-host HOST] [--every 1d] [--memory-dir DIR] [--dry-run]
+#   letta-matters install    --agent ID [--every 1d] [--memory-dir DIR] [--dry-run]
 #   letta-matters uninstall  --agent ID [--memory-dir DIR] [--purge-data] [--yes] [--dry-run]
-#   letta-matters status     --agent ID [--paseo-host HOST] [--memory-dir DIR]
-#   letta-matters run-once   --agent ID [--computer NAME] [--paseo-host HOST]   # one supervised review in ~1 minute
+#   letta-matters status     --agent ID [--memory-dir DIR]
+#   letta-matters run-once   --agent ID           # one supervised review in ~1 minute
 #
-# Run it from any machine where the `letta` CLI is logged in to your Letta (Letta Cloud by
-# default). Schedules are stored in your Letta account and run on a computer you registered
-# with `letta server` (e.g. a VM): pick it with --computer NAME (`letta computers list`);
-# it must be able to run `paseo`. A local-only schedule is refused unless
-# --allow-local-schedule.
+# Run it on the computer where the review should run (e.g. your Letta VM), with the
+# `letta` CLI logged in and the tools the review uses (`paseo`) installed there. The
+# schedule is stored in your Letta account and runs on that computer.
 #
 # What install does (all steps idempotent):
 #   1. Adds reference/matters.md (rulebook, read on demand) and system/matters.md (short
 #      pointer, always in context) to the agent's memory, either
 #        - via the server's memory git repo ($LETTA_BASE_URL/v1/git/<agent>/state.git):
 #          fresh temporary clone, commit, push (default); or
-#        - with --memory-dir DIR: directly in that memory git checkout, commit, and push
-#          if it has a remote (use this when the server doesn't serve memory over git).
-#   2. (Re)creates the Letta schedule "matters-review" from schedule/matters-review.prompt.md,
-#      stored in your Letta account (not a local-only schedule).
-#      --paseo-host HOST makes the review call `paseo --host HOST …` (Paseo on another machine).
+#        - with --memory-dir DIR: in that memory checkout (kept in sync by Letta Code),
+#          committed and pushed with its own git setup.
+#   2. (Re)creates the Letta schedule "matters-review" from schedule/matters-review.prompt.md.
 # Uninstall removes both. Matter files (matters/) are kept unless --purge-data.
 #
 # Environment: LETTA_BASE_URL (default https://api.letta.com), LETTA_API_KEY (on macOS the
@@ -45,9 +41,6 @@ CRON_DESC="Daily review: link Paseo sessions to existing matters (letta-matters)
 AGENT="${LETTA_MATTERS_AGENT:-}"
 BASE_URL="${LETTA_BASE_URL:-https://api.letta.com}"
 MEMORY_DIR=""
-PASEO_HOST=""
-COMPUTER=""
-ALLOW_LOCAL=0
 EVERY="1d"
 DRY_RUN=0
 PURGE=0
@@ -65,9 +58,6 @@ while [ $# -gt 0 ]; do
     --agent) AGENT="$2"; shift 2 ;;
     --every) EVERY="$2"; shift 2 ;;
     --memory-dir) MEMORY_DIR="$2"; shift 2 ;;
-    --paseo-host) PASEO_HOST="$2"; shift 2 ;;
-    --computer) COMPUTER="$2"; shift 2 ;;
-    --allow-local-schedule) ALLOW_LOCAL=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --purge-data) PURGE=1; shift ;;
     --yes) YES=1; shift ;;
@@ -97,6 +87,16 @@ lgit() {
       "$@"
 }
 
+# git in a --memory-dir checkout: its own config and credentials (set up by Letta Code);
+# only supply a commit identity if the checkout and the user have none.
+dgit() {
+  if git -C "$MEMORY_DIR" config user.email >/dev/null 2>&1; then
+    git "$@"
+  else
+    git -c user.name=letta-matters -c user.email=letta-matters@localhost "$@"
+  fi
+}
+
 WORK=""
 cleanup() { if [ -n "$WORK" ]; then rm -rf "$WORK"; fi; }
 trap cleanup EXIT
@@ -119,16 +119,27 @@ open_memory() {
 clone_memory() {
   export LETTA_MATTERS_TOKEN; LETTA_MATTERS_TOKEN="$(api_key)"
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/letta-matters.XXXXXX")"
-  # Latest version only: the memory history can be long, and Letta rate-limits big fetches.
-  local attempt
-  for attempt in 1 2 3; do
-    if lgit clone --quiet --depth 1 "$BASE_URL/v1/git/$AGENT/state.git" "$WORK/memory"; then
-      return
+  # One attempt, latest version only. git's HTTP trace (auth redacted by git, file deleted
+  # with $WORK) is kept so that a rate limit can be reported with the server's retry time.
+  # Retrying on a 429 doesn't help: Letta's limit lasts hours and retries count against it.
+  local trace="$WORK/http-trace"
+  if GIT_TRACE_CURL="$trace" GIT_TRACE_CURL_NO_DATA=1 \
+     lgit clone --quiet --depth 1 "$BASE_URL/v1/git/$AGENT/state.git" "$WORK/memory" 2>"$WORK/clone-err"; then
+    return
+  fi
+  if grep -q 'Recv header: HTTP/[0-9.]* 429' "$trace" 2>/dev/null; then
+    local secs when
+    secs="$(grep -io 'Recv header: retry-after: *[0-9]*' "$trace" | tail -1 | grep -o '[0-9]*$' || true)"
+    if [ -n "$secs" ]; then
+      when="$(date -r $(( $(date +%s) + secs )) '+%H:%M' 2>/dev/null || date -d "@$(( $(date +%s) + secs ))" '+%H:%M' 2>/dev/null || true)"
+      die "Letta is rate-limiting memory downloads for $AGENT (HTTP 429): retry in about $((secs / 3600))h $((secs % 3600 / 60))m${when:+ (after $when)}.
+  Or run this on a machine whose Letta Code keeps this agent's memory in sync, with
+  --memory-dir ~/.letta/agents/$AGENT/memory (no download needed)."
     fi
-    rm -rf "$WORK/memory"
-    [ "$attempt" -lt 3 ] && { say "memory: clone failed, retrying in $((attempt * 10))s"; sleep $((attempt * 10)); }
-  done
-  die "could not clone the agent's memory (rate limit, network, or the API key can't access $AGENT)"
+    die "Letta is rate-limiting memory downloads for $AGENT (HTTP 429); retry later, or use --memory-dir."
+  fi
+  sed 's/^/    /' "$WORK/clone-err" >&2
+  die "could not clone the agent's memory (network, server, or the API key can't access $AGENT)"
 }
 
 # Commit staged changes (if any) and push, or show them in dry-run mode.
@@ -144,13 +155,17 @@ commit_push() {  # $1 = message, rest = paths to commit (only those)
     git -C "$MEM" reset --quiet -- "$@"  # leave a --memory-dir checkout as we found it
     return
   fi
-  lgit -C "$MEM" commit --quiet -m "$msg" -- "$@"
+  if [ -z "$MEMORY_DIR" ]; then
+    lgit -C "$MEM" commit --quiet -m "$msg" -- "$@"
+  else
+    dgit -C "$MEM" commit --quiet -m "$msg" -- "$@"
+  fi
   if git -C "$MEM" remote get-url origin >/dev/null 2>&1; then
     if [ -z "$MEMORY_DIR" ]; then
       lgit -C "$MEM" push --quiet origin HEAD || die "push to the agent's memory failed"
-    else
-      LETTA_MATTERS_TOKEN="$(api_key 2>/dev/null || true)" lgit -C "$MEM" push --quiet origin HEAD \
-        || say "memory: committed locally; push to origin failed (Letta may sync it itself; check with status)"
+    elif ! git -C "$MEM" push --quiet origin HEAD; then
+      say "memory: committed locally; push to origin failed (Letta Code may sync it itself; check with status)"
+      return
     fi
     say "memory: committed and pushed \"$msg\""
   else
@@ -178,11 +193,8 @@ cron_delete() {  # $1 = name
   fi
 }
 
-render_note() {  # $1 = memory path; the rulebook also says where Paseo runs (--paseo-host)
+render_note() {  # $1 = memory path
   cat "$HERE/memory/$1"
-  if [ "$1" = "$RULEBOOK" ] && [ -n "$PASEO_HOST" ]; then
-    printf '\n## Where Paseo runs\n\nPaseo runs on another machine: add `--host %s` to every `paseo` command\n(e.g. `paseo --host %s ls -a -g --json`).\n' "$PASEO_HOST" "$PASEO_HOST"
-  fi
 }
 
 note_current() {  # $1 = memory path; is it identical to what install would write?
@@ -194,36 +206,18 @@ note_current() {  # $1 = memory path; is it identical to what install would writ
   rm -f "$tmp"; return 1
 }
 
-render_prompt() {  # the prompt, with `paseo` pointed at --paseo-host when given
-  if [ -n "$PASEO_HOST" ]; then
-    sed "s/\`paseo /\`paseo --host $PASEO_HOST /g" "$PROMPT_SRC"
-  else
-    cat "$PROMPT_SRC"
-  fi
-}
-
 cron_add() {  # $1 = name, rest = timing args
   local name="$1"; shift
-  local where=()
-  if [ -n "$COMPUTER" ]; then where=(--computer "$COMPUTER"); fi
-  if [ "$DRY_RUN" = 1 ]; then
-    say "schedule: would create \"$name\" ($*) for $AGENT${COMPUTER:+, running on computer \"$COMPUTER\"}"
-    return
-  fi
+  if [ "$DRY_RUN" = 1 ]; then say "schedule: would create \"$name\" ($*) for $AGENT"; return; fi
   local out
-  out="$(letta cron add --name "$name" --description "$CRON_DESC" --prompt "$(render_prompt)" \
-    --agent "$AGENT" "${where[@]+"${where[@]}"}" "$@")" || die "letta cron add failed (see the error above)"
-  # Letta Cloud schedules come back with a "schedule" object; local ones (stored in this
-  # machine's ~/.letta/crons.json, firing only while a Letta session runs here) don't.
+  out="$(letta cron add --name "$name" --description "$CRON_DESC" --prompt "$(cat "$PROMPT_SRC")" \
+    --agent "$AGENT" "$@")" || die "letta cron add failed (see the error above)"
+  # Letta Code returns a "schedule" object for schedules stored in the Letta account; a
+  # local schedule (this machine's ~/.letta/crons.json) only fires while Letta runs here.
   if printf '%s' "$out" | python3 -c 'import json,sys; sys.exit(0 if "schedule" in json.load(sys.stdin) else 1)' 2>/dev/null; then
-    say "schedule: created \"$name\" ($*) on the Letta server${COMPUTER:+, running on computer \"$COMPUTER\"}"
-  elif [ "$ALLOW_LOCAL" = 1 ]; then
-    say "schedule: created \"$name\" ($*) as a LOCAL schedule: it fires only while a Letta session runs on this machine"
+    say "schedule: created \"$name\" ($*) in your Letta account; it runs on this computer"
   else
-    letta cron delete "$name" >/dev/null 2>&1 || true
-    die "letta created a local schedule (only fires while a Letta session runs on this machine), so it was removed.
-  For a schedule stored in your Letta account, run from a computer registered with \`letta server\`
-  and/or pass --computer <name> (see \`letta computers list\`). To accept a local schedule: --allow-local-schedule"
+    say "schedule: created \"$name\" ($*) as a local schedule: it fires only while Letta runs on this computer"
   fi
 }
 
